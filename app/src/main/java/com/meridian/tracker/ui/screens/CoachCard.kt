@@ -84,10 +84,10 @@ fun CoachCard(
                         Icon(MIcons.Pulse, null, tint = MColors.OnAccent, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.width(12.dp))
-                    Text("YOUR COACH", style = MType.Label, modifier = Modifier.weight(1f))
+                    Text("Your coach", style = MType.Heading, modifier = Modifier.weight(1f))
                     Text(
-                        advice.readiness.label.uppercase(),
-                        style = MType.Label.copy(color = readinessColor(advice.readiness)),
+                        advice.readiness.label,
+                        style = MType.Small.copy(color = readinessColor(advice.readiness)),
                         modifier = Modifier
                             .clip(CircleShape)
                             .border(1.dp, readinessColor(advice.readiness).copy(alpha = 0.5f), CircleShape)
@@ -109,11 +109,11 @@ fun CoachCard(
             }
             HorizontalHairline()
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
-                Fact("REST LEFT", advice.restLeft, Modifier.weight(1f))
+                Fact("Rest left", advice.restLeft, Modifier.weight(1f))
                 VerticalHairline(Modifier.height(36.dp).padding(horizontal = 8.dp))
-                Fact("NEXT START", advice.nextStart, Modifier.weight(1.3f))
+                Fact("Next start", advice.nextStart, Modifier.weight(1.3f))
                 VerticalHairline(Modifier.height(36.dp).padding(horizontal = 8.dp))
-                Fact("BEST FOR", advice.bestFor, Modifier.weight(1.1f))
+                Fact("Best for", advice.bestFor, Modifier.weight(1.1f))
             }
             if (advice.tips.isNotEmpty()) {
                 HorizontalHairline()
@@ -132,8 +132,8 @@ fun CoachCard(
             }
             HorizontalHairline()
             Text(
-                "ANOTHER TIP",
-                style = MType.Label.copy(color = MColors.Accent),
+                "Another tip",
+                style = MType.Small.copy(color = MColors.Accent),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(role = Role.Button, onClickLabel = "Show different coach wording") { shuffle++ }
@@ -146,7 +146,7 @@ fun CoachCard(
 @Composable
 private fun Fact(label: String, value: String, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MType.Label)
+        Text(label, style = MType.Small)
         Text(value, style = MType.Number.copy(fontSize = MType.Number.fontSize * 0.88f), maxLines = 2)
     }
 }

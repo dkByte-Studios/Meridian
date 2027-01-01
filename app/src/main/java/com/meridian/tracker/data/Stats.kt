@@ -8,7 +8,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.TextStyle
-import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -125,14 +124,21 @@ object Stats {
     // Streaks
     // =============================================================================================
 
-    /** Longest run of consecutive days with at least one activity. */
-    fun longestDayStreak(records: List<ActivityRecord>, zone: ZoneId = ZoneId.systemDefault()): Int {
+    /** True when nothing but planned [rest] days lies between two active days, so a streak carries on. */
+    fun linked(from: LocalDate, to: LocalDate, rest: Set<LocalDate>): Boolean {
+        var d = from.plusDays(1)
+        while (d.isBefore(to) && d in rest) d = d.plusDays(1)
+        return d == to
+    }
+
+    /** Longest run of active days. Planned [rest] days don't break it, and don't count as active either. */
+    fun longestDayStreak(records: List<ActivityRecord>, zone: ZoneId = ZoneId.systemDefault(), rest: Set<LocalDate> = emptySet()): Int {
         val days = records.map { localDate(it.startTimeMs, zone) }.distinct().sorted()
         var best = 0
         var run = 0
         var prev: LocalDate? = null
         for (d in days) {
-            run = if (prev != null && ChronoUnit.DAYS.between(prev, d) == 1L) run + 1 else 1
+            run = if (prev != null && linked(prev, d, rest)) run + 1 else 1
             best = maxOf(best, run)
             prev = d
         }
@@ -265,7 +271,7 @@ object Stats {
             val previousBest = earlier.mapNotNull { valueFor(it, spec) }
                 .reduceOrNull { a, b -> if (isBetter(spec, a, b)) a else b }
             if (previousBest == null || isBetter(spec, mine, previousBest)) {
-                BestResult(spec, record.sport, mine, record.id, record.startTimeMs)
+                BestResult(spec, record.sport, mine, record.id, record.startTimeMs, previousBest)
             } else {
                 null
             }
@@ -282,6 +288,7 @@ object Stats {
         start: LocalDate,
         zone: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
+        rest: Set<LocalDate> = emptySet(),
     ): Review {
         val summary = summarize(all, period, start, zone, locale)
         val records = inRange(all, start, summary.endExclusive, zone)
@@ -311,7 +318,7 @@ object Stats {
             partOfDay = favoritePart?.key,
             partOfDayShare = favoritePart?.let { it.value.toDouble() / records.size } ?: 0.0,
             peakBucket = peak,
-            longestDayStreak = longestDayStreak(records, zone),
+            longestDayStreak = longestDayStreak(records, zone, rest),
             bestsSet = bestsSet,
         )
     }
@@ -338,6 +345,8 @@ data class BestResult(
     val value: Double,
     val recordId: String,
     val dateMs: Long,
+    /** The best it replaced, when known (see [Stats.newBestsFor]). */
+    val previous: Double? = null,
 )
 
 data class Review(

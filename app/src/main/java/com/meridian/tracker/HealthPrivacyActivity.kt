@@ -43,7 +43,7 @@ class HealthPrivacyActivity : ComponentActivity() {
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 28.dp, vertical = 24.dp),
                     ) {
-                        Text("MERIDIAN", style = MType.Wordmark)
+                        Text("Meridian", style = MType.Title.copy(fontSize = MType.Title.fontSize * 0.73f))
                         Spacer(Modifier.height(40.dp))
                         Text("Your health data stays on this phone.", style = MType.Title)
                         Spacer(Modifier.height(18.dp))

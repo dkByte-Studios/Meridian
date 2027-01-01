@@ -42,8 +42,15 @@ object PlanReminders {
     private const val NOTIFICATION_MONTH_MORNING = 103
     private const val NOTIFICATION_MONTH_EVENING = 104
 
-    /** (Re)schedules reminders for the current plan, or cancels them when there's none. */
-    fun schedule(context: Context) {
+    internal val ALL = setOf(MORNING, EVENING, MONTH_MORNING, MONTH_EVENING)
+
+    /**
+     * Schedules reminders for the current plan, or cancels them when there's none. Only the ones
+     * named in [replace] get a new time. The rest keep what's already waiting: Android starts
+     * Meridian to deliver a due reminder, and replacing it at that moment would lose it.
+     */
+    fun schedule(context: Context, replace: Set<String> = emptySet()) {
+        fun enqueue(wm: WorkManager, name: String, time: LocalTime) = enqueue(wm, name, time, policy(name, replace))
         val wm = WorkManager.getInstance(context)
         val plan = ExtrasStore.plan.value
         if (plan == null || LocalDate.now().isAfter(plan.config.eventDate)) {
@@ -64,7 +71,10 @@ object PlanReminders {
         }
     }
 
-    private fun enqueue(wm: WorkManager, name: String, time: LocalTime) {
+    internal fun policy(name: String, replace: Set<String>): ExistingWorkPolicy =
+        if (name in replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+
+    private fun enqueue(wm: WorkManager, name: String, time: LocalTime, policy: ExistingWorkPolicy) {
         val now = LocalDateTime.now()
         var next = now.toLocalDate().atTime(time)
         if (!next.isAfter(now.plusSeconds(30))) next = next.plusDays(1)
@@ -73,7 +83,7 @@ object PlanReminders {
             .setInitialDelay(delay, TimeUnit.MILLISECONDS)
             .setInputData(workDataOf(KIND to name))
             .build()
-        wm.enqueueUniqueWork(name, ExistingWorkPolicy.REPLACE, request)
+        wm.enqueueUniqueWork(name, policy, request)
     }
 
     internal suspend fun fire(context: Context, kind: String) {
@@ -148,8 +158,9 @@ object PlanReminders {
 
 class PlanReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        PlanReminders.fire(applicationContext, inputData.getString(PlanReminders.KIND) ?: PlanReminders.MORNING)
-        PlanReminders.schedule(applicationContext)
+        val kind = inputData.getString(PlanReminders.KIND) ?: PlanReminders.MORNING
+        PlanReminders.fire(applicationContext, kind)
+        PlanReminders.schedule(applicationContext, replace = setOf(kind))
         return Result.success()
     }
 }

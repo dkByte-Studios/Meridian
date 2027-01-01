@@ -38,7 +38,8 @@ object ExtrasStore {
     private const val SEEN = "badges_seen.json"
     private const val GEAR = "gear.json"
     private const val MONTHLY = "monthly.json"
-    val FILES = listOf(PLAN, GOALS, ROUTES, SEEN, GEAR, MONTHLY)
+    private const val REST = "rest_days.json"
+    val FILES = listOf(PLAN, GOALS, ROUTES, SEEN, GEAR, MONTHLY, REST)
 
     private lateinit var dir: File
 
@@ -48,6 +49,13 @@ object ExtrasStore {
     private val _monthly = MutableStateFlow<MonthlyPlan?>(null)
     /** The monthly plan, kept apart from the event plan so you can follow both. */
     val monthly: StateFlow<MonthlyPlan?> = _monthly.asStateFlow()
+
+    /** Rest days of plans you have since replaced or deleted, so your streaks don't shrink with them. */
+    private var pastRest = emptySet<LocalDate>()
+
+    private val _restDays = MutableStateFlow<Set<LocalDate>>(emptySet())
+    /** Every planned rest day, past and coming. These don't break a streak. */
+    val restDays: StateFlow<Set<LocalDate>> = _restDays.asStateFlow()
 
     private val _goals = MutableStateFlow<List<Goal>>(emptyList())
     val goals: StateFlow<List<Goal>> = _goals.asStateFlow()
@@ -78,6 +86,8 @@ object ExtrasStore {
     fun reload() {
         _plan.value = read(PLAN)?.let { runCatching { planFromJson(JSONObject(it)) }.getOrNull() }
         _monthly.value = read(MONTHLY)?.let { runCatching { monthlyFromJson(JSONObject(it)) }.getOrNull() }
+        pastRest = read(REST)?.let(::restFromJson).orEmpty()
+        refreshRest()
         _goals.value = read(GOALS)?.let { runCatching { goalsFromJson(JSONArray(it)) }.getOrNull() }.orEmpty()
         _routes.value = read(ROUTES)?.let { runCatching { routesFromJson(JSONArray(it)) }.getOrNull() }.orEmpty()
         _gear.value = read(GEAR)?.let { runCatching { gearFromJson(JSONArray(it)) }.getOrNull() }.orEmpty()
@@ -94,16 +104,39 @@ object ExtrasStore {
     // ---- Plan ---------------------------------------------------------------------------------
 
     fun setPlan(plan: TrainingPlan?) {
+        if (plan?.id != _plan.value?.id) keepRest()
         _plan.value = plan
+        refreshRest()
         if (plan == null) File(dir, PLAN).delete() else write(PLAN, planToJson(plan).toString())
         changed()
     }
 
     fun setMonthly(plan: MonthlyPlan?) {
+        if (plan?.id != _monthly.value?.id) keepRest()
         _monthly.value = plan
+        refreshRest()
         if (plan == null) File(dir, MONTHLY).delete() else write(MONTHLY, monthlyToJson(plan).toString())
         changed()
     }
+
+    /** Called before a plan goes: remembers the rest days it has given you so far. */
+    private fun keepRest() {
+        val today = LocalDate.now()
+        val kept = pastRest + TodaySession.restDays(_plan.value, _monthly.value).filter { !it.isAfter(today) }
+        if (kept == pastRest) return
+        pastRest = kept
+        write(REST, restToJson(kept))
+    }
+
+    private fun refreshRest() {
+        _restDays.value = pastRest + TodaySession.restDays(_plan.value, _monthly.value)
+    }
+
+    private fun restToJson(days: Set<LocalDate>) = JSONArray(days.sorted().map { it.toString() }).toString()
+
+    private fun restFromJson(text: String): Set<LocalDate>? = runCatching {
+        JSONArray(text).let { a -> List(a.length()) { LocalDate.parse(a.getString(it)) }.toSet() }
+    }.getOrNull()
 
     fun markPlanCompleted(ms: Long) {
         if (_planCompletedMs.value != null) return
@@ -192,6 +225,7 @@ object ExtrasStore {
                 write(ROUTES, routesToJson(merged).toString())
             }
         }
+        files[REST]?.let(::restFromJson)?.let { write(REST, restToJson(pastRest + it)) }
         files[SEEN]?.let { if (read(SEEN) == null) write(SEEN, it) }
         files[GEAR]?.let { text ->
             runCatching { gearFromJson(JSONArray(text)) }.getOrNull()?.let { incoming ->

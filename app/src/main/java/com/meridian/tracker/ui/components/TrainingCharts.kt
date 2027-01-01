@@ -47,7 +47,7 @@ import kotlin.math.roundToInt
 private val dayFmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
 
 /**
- * Fitness (yellow) and fatigue (grey) over time. Drag across to read any day.
+ * Fitness (green) and fatigue (grey) over time. Drag across to read any day.
  */
 @Composable
 fun FitnessChart(days: List<FitnessDay>, modifier: Modifier = Modifier) {
@@ -58,13 +58,13 @@ fun FitnessChart(days: List<FitnessDay>, modifier: Modifier = Modifier) {
 
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Legend(MColors.Accent, "FITNESS ${shown.fitness.roundToInt()}")
+            Legend(MColors.Chart, "Fitness ${shown.fitness.roundToInt()}")
             Spacer(Modifier.width(14.dp))
-            Legend(MColors.Muted, "FATIGUE ${shown.fatigue.roundToInt()}")
+            Legend(MColors.Muted, "Fatigue ${shown.fatigue.roundToInt()}")
             Spacer(Modifier.weight(1f))
             Text(
-                if (scrub != null) shown.date.format(dayFmt).uppercase() else "TODAY",
-                style = MType.Label.copy(color = if (scrub != null) MColors.Accent else MColors.Muted),
+                if (scrub != null) shown.date.format(dayFmt) else "Today",
+                style = MType.Small.copy(color = if (scrub != null) MColors.Accent else MColors.Muted),
             )
         }
         Spacer(Modifier.height(12.dp))
@@ -109,9 +109,9 @@ fun FitnessChart(days: List<FitnessDay>, modifier: Modifier = Modifier) {
                 }
             }
             area.lineTo(w, h); area.close()
-            drawPath(area, Brush.verticalGradient(listOf(MColors.Accent.copy(alpha = 0.25f), Color.Transparent)))
+            drawPath(area, Brush.verticalGradient(listOf(MColors.Chart.copy(alpha = 0.2f), Color.Transparent)))
             drawPath(fat, MColors.Muted, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawPath(fit, MColors.Accent, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(fit, MColors.Chart, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             scrub?.let { i ->
                 drawLine(MColors.Text.copy(alpha = 0.5f), Offset(x(i), 0f), Offset(x(i), h), 1.dp.toPx())
                 drawCircle(MColors.Accent, 4.dp.toPx(), Offset(x(i), y(days[i].fitness)))
@@ -119,8 +119,8 @@ fun FitnessChart(days: List<FitnessDay>, modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth()) {
-            Text(days.first().date.format(dayFmt).uppercase(), style = MType.Label.copy(color = MColors.Faint), modifier = Modifier.weight(1f))
-            Text(days.last().date.format(dayFmt).uppercase(), style = MType.Label.copy(color = MColors.Faint))
+            Text(days.first().date.format(dayFmt), style = MType.Small.copy(color = MColors.Faint), modifier = Modifier.weight(1f))
+            Text(days.last().date.format(dayFmt), style = MType.Small.copy(color = MColors.Faint))
         }
     }
 }
@@ -132,7 +132,7 @@ private fun Legend(color: Color, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(6.dp))
-        Text(text, style = MType.Label.copy(color = MColors.Text))
+        Text(text, style = MType.Small.copy(color = MColors.Text))
     }
 }
 
@@ -167,7 +167,7 @@ fun LoadBars(weekly: List<Pair<LocalDate, Double>>, range: ClosedFloatingPointRa
                 val cx = slot * i + slot / 2
                 val bh = if (v > 0) max(size.height - y(v), barW * 0.6f) else barW * 0.3f
                 drawRoundRect(
-                    color = if (i == n - 1) MColors.Accent else if (v > 0) MColors.Bar else MColors.Hairline,
+                    color = if (i == n - 1) MColors.Chart else if (v > 0) MColors.Bar else MColors.Hairline,
                     topLeft = Offset(cx - barW / 2, size.height - bh),
                     size = Size(barW, bh),
                     cornerRadius = CornerRadius(barW / 2, barW / 2),
@@ -178,32 +178,13 @@ fun LoadBars(weekly: List<Pair<LocalDate, Double>>, range: ClosedFloatingPointRa
         Row(Modifier.fillMaxWidth()) {
             weekly.forEachIndexed { i, (d, _) ->
                 Text(
-                    if (i == weekly.lastIndex) "NOW" else d.format(dayFmt).uppercase(),
-                    style = MType.Label.copy(color = if (i == weekly.lastIndex) MColors.Accent else MColors.Faint, fontSize = MType.Label.fontSize * 0.8f),
+                    if (i == weekly.lastIndex) "Now" else d.format(dayFmt),
+                    style = MType.Small.copy(color = if (i == weekly.lastIndex) MColors.Accent else MColors.Faint, fontSize = MType.Small.fontSize * 0.8f),
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
         }
-    }
-}
-
-/** A circular progress ring for goals. */
-@Composable
-fun ProgressRing(fraction: Float, modifier: Modifier = Modifier, done: Boolean = false) {
-    Canvas(modifier) {
-        val stroke = size.minDimension * 0.12f
-        val inset = stroke / 2
-        drawArc(
-            MColors.Surface2, 0f, 360f, false,
-            topLeft = Offset(inset, inset), size = Size(size.width - stroke, size.height - stroke),
-            style = Stroke(stroke),
-        )
-        drawArc(
-            if (done) MColors.Accent else MColors.Accent.copy(alpha = 0.9f), -90f, 360f * fraction.coerceIn(0f, 1f), false,
-            topLeft = Offset(inset, inset), size = Size(size.width - stroke, size.height - stroke),
-            style = Stroke(stroke, cap = StrokeCap.Round),
-        )
     }
 }

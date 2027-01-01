@@ -12,9 +12,11 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -54,7 +56,11 @@ class TrackingService : Service() {
     private var sensorManager: SensorManager? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var tickerJob: Job? = null
+    private val voice by lazy { Voice(this) }
     private var tracking = false
+
+    /** Without GPS nothing else keeps a sleeping phone counting, and cues would come late. */
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -173,32 +179,65 @@ class TrackingService : Service() {
         }
         startSteps()
         HeartRateMonitor.acquire(this, HR_TAG)
+        wakeLock = (getSystemService(POWER_SERVICE) as? PowerManager)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "meridian:recording")
+            ?.apply { acquire(WAKE_LOCK_MS) }
 
         tickerJob = scope.launch {
             var tick = 0
             var wasOffRoute = false
             var targetBuzzed = false
+            var stepIndex = 0
+            val splits = SplitWatch(Format.unitMeters)
+            if (Voice.allowed(this@TrackingService)) voice.prepare()
             while (isActive) {
                 if (TrackingManager.state.value.status == RecordStatus.IDLE) {
                     stopTracking()
                     break
                 }
-                TrackingManager.tick()
-                updateNotification()
+                if (tick % REFRESH_EVERY_TICKS == 0) TrackingManager.tick()
+                TrackingManager.advanceWorkout()
+                val workout = TrackingManager.workout.value
+                val newStep = workout != null && workout.index != stepIndex
+                val s = TrackingManager.state.value
+                val target = TrackingManager.guide.value.target
+                val lines = ArrayList<String>()
+                if (workout != null && (newStep || tick == 0)) {
+                    lines += workout.step?.let(Spoken::step) ?: Spoken.workoutDone(target, s.distanceM, s.movingMs)
+                }
+                splits.update(s.distanceM, s.movingMs)?.let { split ->
+                    // Mid-workout, the step counts down for you.
+                    lines += Spoken.split(split, s.sport.showsSpeed, target.takeIf { workout?.step == null }, s.distanceM, s.movingMs)
+                }
+                if (workout != null && newStep) {
+                    stepIndex = workout.index
+                    val step = workout.step
+                    buzz(if (step == null) BUZZ_DONE else if (step.hard) BUZZ_HARD else BUZZ_EASY)
+                }
+                if (newStep || tick % REFRESH_EVERY_TICKS == 0) updateNotification()
                 // Alerts that must work with the screen off and the phone in a pocket.
                 val live = TrackingManager.live.value
-                if (live.offRoute && !wasOffRoute) buzz(longArrayOf(0, 400, 150, 400))
-                wasOffRoute = live.offRoute
-                if (!targetBuzzed && targetReached()) {
-                    targetBuzzed = true
-                    buzz(longArrayOf(0, 250, 120, 250, 120, 600))
+                if (live.offRoute && !wasOffRoute) {
+                    buzz(longArrayOf(0, 400, 150, 400))
+                    lines += "Off route."
                 }
+                wasOffRoute = live.offRoute
+                // A guided workout has its own ending, so the target waits for it.
+                if (!targetBuzzed && workout?.step == null && target?.reached(s.distanceM, s.movingMs) == true) {
+                    targetBuzzed = true
+                    if (!newStep) {
+                        buzz(BUZZ_DONE)
+                        lines += "Target reached."
+                    }
+                }
+                if (TrackingManager.voiceMuted.value) voice.hush()
+                else if (lines.isNotEmpty() && Voice.allowed(this@TrackingService)) voice.say(lines, first = newStep)
                 // Crash-safe snapshot every ~15 s.
                 if (tick % SNAPSHOT_EVERY_TICKS == 0) {
                     TrackingManager.snapshot()?.let { ActivityStore.writeInProgress(it) }
                 }
                 tick++
-                delay(NOTIFICATION_REFRESH_MS)
+                delay(TICK_MS)
             }
         }
     }
@@ -226,17 +265,6 @@ class TrackingService : Service() {
         NotificationManagerCompat.from(this).notify(NOTIFICATION_ID_INTERRUPTED, n)
     }
 
-    /** True once today's plan target (distance or moving time) has been met. */
-    private fun targetReached(): Boolean {
-        val t = TrackingManager.guide.value.target ?: return false
-        val s = TrackingManager.state.value
-        return when {
-            t.distanceM != null && t.distanceM > 0 -> s.distanceM >= t.distanceM
-            t.minutes != null && t.minutes > 0 -> s.movingMs / 60_000.0 >= t.minutes
-            else -> false
-        }
-    }
-
     private fun buzz(pattern: LongArray) {
         try {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -245,7 +273,10 @@ class TrackingService : Service() {
                 @Suppress("DEPRECATION")
                 getSystemService(VIBRATOR_SERVICE) as? Vibrator
             }
-            if (vibrator?.hasVibrator() == true) vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            // Marked as an alarm, or Android may treat it as touch feedback, which many people turn off.
+            val alarm = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+            @Suppress("DEPRECATION")
+            if (vibrator?.hasVibrator() == true) vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1), alarm)
         } catch (e: Exception) {
             // A missing or blocked vibrator must never stop a recording.
         }
@@ -257,6 +288,7 @@ class TrackingService : Service() {
             sensorManager?.unregisterListener(pressureListener)
             sensorManager?.unregisterListener(stepListener)
             HeartRateMonitor.release(HR_TAG)
+            releaseWakeLock()
             tracking = false
         }
         tickerJob?.cancel()
@@ -271,10 +303,17 @@ class TrackingService : Service() {
             sensorManager?.unregisterListener(pressureListener)
             sensorManager?.unregisterListener(stepListener)
             HeartRateMonitor.release(HR_TAG)
+            releaseWakeLock()
             tracking = false
         }
         scope.cancel()
+        voice.close()
         super.onDestroy()
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
     }
 
     private fun hasLocationPermission(): Boolean =
@@ -294,7 +333,12 @@ class TrackingService : Service() {
         val s = TrackingManager.state.value
         val now = SystemClock.elapsedRealtime()
         val paused = s.status == RecordStatus.PAUSED
-        val title = if (paused) "${s.sport.label} paused" else "Recording ${s.sport.label.lowercase()}"
+        val workout = TrackingManager.workout.value
+        val title = when {
+            paused -> "${s.sport.label} paused"
+            workout?.step != null -> "${workout.step?.name}, ${Format.stepLeft(workout, s.distanceM, s.elapsedMs(now))} left"
+            else -> "Recording ${s.sport.label.lowercase()}"
+        }
         val pace = if (s.sport.showsSpeed) {
             "${Format.speedKmh(s.currentSpeed)} ${Format.speedUnit}"
         } else {
@@ -350,8 +394,15 @@ class TrackingService : Service() {
         const val ACTION_RESUME = "com.meridian.tracker.action.RESUME"
         private const val NOTIFICATION_ID = 42
         private const val NOTIFICATION_ID_INTERRUPTED = 43
-        private const val NOTIFICATION_REFRESH_MS = 3_000L
-        private const val SNAPSHOT_EVERY_TICKS = 5
+        private const val TICK_MS = 1_000L
+        private const val REFRESH_EVERY_TICKS = 3
+        private const val SNAPSHOT_EVERY_TICKS = 15
+        private const val WAKE_LOCK_MS = 24 * 60 * 60_000L
+
+        // Told apart in a pocket: three short for hard, one long for easy.
+        private val BUZZ_HARD = longArrayOf(0, 180, 120, 180, 120, 180)
+        private val BUZZ_EASY = longArrayOf(0, 800)
+        private val BUZZ_DONE = longArrayOf(0, 250, 120, 250, 120, 600)
         private const val HR_TAG = "recording"
     }
 }

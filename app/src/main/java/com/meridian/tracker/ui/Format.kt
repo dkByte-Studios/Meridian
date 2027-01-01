@@ -1,6 +1,10 @@
 package com.meridian.tracker.ui
 
+import com.meridian.tracker.tracking.WorkoutProgress
+import com.meridian.tracker.tracking.WorkoutStep
 import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /**
@@ -19,7 +23,7 @@ object Format {
     val distUnit: String get() = if (imperial) "mi" else "km"
     val paceUnit: String get() = if (imperial) "/mi" else "/km"
     val speedUnit: String get() = if (imperial) "mph" else "km/h"
-    val distWord: String get() = if (imperial) "MILES" else "KILOMETRES"
+    val distWord: String get() = if (imperial) "miles" else "kilometres"
     /** Metres in one display unit (1000 or 1609.344). */
     val unitMeters: Double get() = if (imperial) METERS_PER_MILE else 1000.0
 
@@ -30,6 +34,9 @@ object Format {
     /** Same, with one decimal: "4.3". */
     fun dist1(meters: Double): String =
         String.format(Locale.US, "%.1f", meters / (if (imperial) METERS_PER_MILE else 1000.0))
+
+    /** Long totals, with no decimals: "842", "1,284". */
+    fun whole(meters: Double): String = count((meters / unitMeters).roundToInt())
 
     /** 1458000 ms -> "24:18", 4980000 -> "1:23:00" */
     fun duration(ms: Long): String {
@@ -60,6 +67,16 @@ object Format {
     /** Speed in m/s -> "23.4" in km/h (or mph). */
     fun speedKmh(speed: Double): String =
         String.format(Locale.US, "%.1f", if (imperial) speed * 3600.0 / METERS_PER_MILE else speed * 3.6)
+
+    /** A step's length: "400 m", "3 min", "90 s". */
+    fun stepAmount(s: WorkoutStep): String {
+        val sec = (s.ms ?: 0L) / 1000
+        return if (s.meters != null) "${meters(s.meters)} m" else if (sec % 60 == 0L) "${sec / 60} min" else "$sec s"
+    }
+
+    /** What is left of the current step: "260 m" in steps of ten, or "0:42". */
+    fun stepLeft(p: WorkoutProgress, distanceM: Double, elapsedMs: Long): String =
+        p.leftM(distanceM)?.let { "${(ceil(it / 10) * 10).toInt().coerceAtLeast(10)} m" } ?: duration((p.leftMs(elapsedMs) ?: 0L) + 999)
 
     /** 12345 -> "12,345". */
     fun count(n: Int): String = String.format(Locale.US, "%,d", n)

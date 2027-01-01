@@ -3,13 +3,14 @@ package com.meridian.tracker.share
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.LinearGradient
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.core.content.res.ResourcesCompat
 import com.meridian.tracker.R
 import com.meridian.tracker.data.ActivityMedia
@@ -20,6 +21,7 @@ import com.meridian.tracker.data.PrivacyZones
 import com.meridian.tracker.data.Review
 import com.meridian.tracker.tracking.TrackPoint
 import com.meridian.tracker.ui.Format
+import com.meridian.tracker.ui.components.contourPath
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -65,19 +67,18 @@ object ShareRenderer {
     private const val W = 1080
     private const val PAD = 72f
 
-    private const val BG = 0xFF0B0C0E.toInt()
-    private const val SURFACE = 0xFF141518.toInt()
-    private const val HAIRLINE = 0xFF202227.toInt()
-    private const val BAR = 0xFF3C3F45.toInt()
-    private const val INK = 0xFFF4F2EA.toInt()
-    private const val MUTED = 0xFF9A9A93.toInt()
-    private const val ACCENT = 0xFFFFE566.toInt()
+    // The morning pine, whatever the app's theme is, so a picture looks the same for everyone.
+    private const val BG = 0xFF17503E.toInt()
+    private const val DEEP = 0xFF0D3225.toInt()
+    private const val CONTOUR = 0xFF2E6F59.toInt()
+    private const val INK = 0xFFF3F8EF.toInt()
+    private const val MUTED = 0xFFCFE2D7.toInt()
+    private const val ACCENT = 0xFFFFD23F.toInt()
 
     private class Fonts(context: Context) {
         val bold: Typeface = ResourcesCompat.getFont(context, R.font.instrument_sans_bold) ?: Typeface.DEFAULT_BOLD
         val regular: Typeface = ResourcesCompat.getFont(context, R.font.instrument_sans_regular) ?: Typeface.DEFAULT
-        val mono: Typeface = ResourcesCompat.getFont(context, R.font.geist_mono_regular) ?: Typeface.MONOSPACE
-        val monoBold: Typeface = ResourcesCompat.getFont(context, R.font.geist_mono_bold) ?: Typeface.MONOSPACE
+        val figure: Typeface = ResourcesCompat.getFont(context, R.font.geist_mono_bold) ?: Typeface.MONOSPACE
     }
 
     // ---- Activity images ---------------------------------------------------------------------
@@ -152,40 +153,38 @@ object ShareRenderer {
         return bmp
     }
 
+    /** Distance, pace, time and the route, stacked down the middle. */
     private fun stats(f: Fonts, r: ActivityRecord, o: ShareOptions): Bitmap {
         val bmp = Bitmap.createBitmap(W, 1800, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val ink = o.ink.argb
+        val cx = W / 2f
         var y = PAD
+        val label = paint(f.bold, 54f, ink, o).apply { textAlign = Paint.Align.CENTER }
 
-        val word = paint(f.monoBold, 36f, ink, o, spacing = 0.32f, alpha = 0.9f)
-        y += 36f
-        c.drawText("MERIDIAN", PAD, y, word)
-        y += 70f
-
-        val label = paint(f.mono, 34f, ink, o, spacing = 0.18f, alpha = 0.8f)
-        y += 34f
-        c.drawText("${r.sport.label.uppercase()} · DISTANCE", PAD, y, label)
-        y += 28f
-
-        val big = paint(f.bold, 280f, ink, o, spacing = -0.04f, tnum = true)
-        val km = Format.km(r.distanceM)
-        val unit = paint(f.regular, 92f, ink, o, alpha = 0.85f)
-        fitHero(big, unit, km, W - 2 * PAD)
-        y += -big.fontMetrics.ascent * 0.92f
-        c.drawText(km, PAD, y, big)
-        c.drawText(" ${Format.distUnit}", PAD + big.measureText(km), y, unit)
-        y += 70f
-
-        statRow(c, f, o, r, y)
-        y += 34f + 18f + 110f
+        fun line(name: String, value: String, unitText: String, size: Float, unitSize: Float) {
+            y += 50f
+            c.drawText(name, cx, y, label)
+            val big = paint(f.figure, size, ink, o, spacing = -0.06f)
+            val unit = paint(f.regular, unitSize, ink, o)
+            fitHero(big, unit, value, W - 2 * PAD, unitText)
+            y += size * 0.92f
+            val left = cx - (figureWidth(value, big) + unit.measureText(unitText)) / 2f
+            c.drawText(unitText, left + drawFigure(c, value, left, y, big), y, unit)
+            y += 62f
+        }
+        line("Distance", Format.km(r.distanceM), " ${Format.distUnit}", 230f, 92f)
+        if (r.sport.showsSpeed) line("Speed", Format.speedKmh(r.avgSpeed), " ${Format.speedUnit}", 126f, 66f)
+        else line("Pace", Format.pace(r.avgPaceSecPerKm), " ${Format.paceUnit}", 126f, 66f)
+        line("Time", Format.duration(r.movingMs), "", 126f, 66f)
 
         if (o.showRoute && r.points.size >= 2) {
-            y += 56f
             val box = RectF(PAD, y, W - PAD, y + 440f)
-            drawRoute(c, r.points, box, routeColor(o), 14f, o.shadow)
-            y = box.bottom
+            drawRoute(c, r.points, box, routeColor(o), 18f, o.shadow)
+            y = box.bottom + 24f
         }
+        y += 50f
+        c.drawText("Meridian", cx, y, label)
         return crop(bmp, (y + PAD).toInt())
     }
 
@@ -195,9 +194,8 @@ object ShareRenderer {
         val ink = o.ink.argb
         var y = PAD
 
-        val word = paint(f.monoBold, 36f, ink, o, spacing = 0.32f, alpha = 0.9f)
-        y += 36f
-        c.drawText("MERIDIAN", PAD, y, word)
+        y += 44f
+        c.drawText("Meridian", PAD, y, paint(f.bold, 54f, ink, o))
         y += 40f
 
         if (r.points.size >= 2) {
@@ -206,17 +204,16 @@ object ShareRenderer {
             y = box.bottom + 40f
         }
 
-        val big = paint(f.bold, 160f, ink, o, spacing = -0.03f, tnum = true)
+        val big = paint(f.figure, 160f, ink, o, spacing = -0.06f)
         val km = Format.km(r.distanceM)
         val unit = paint(f.regular, 64f, ink, o, alpha = 0.85f)
         fitHero(big, unit, km, W - 2 * PAD)
         y += -big.fontMetrics.ascent * 0.92f
-        c.drawText(km, PAD, y, big)
-        c.drawText(" ${Format.distUnit}", PAD + big.measureText(km), y, unit)
+        c.drawText(" ${Format.distUnit}", PAD + drawFigure(c, km, PAD, y, big), y, unit)
         y += 64f
-        val line = paint(f.mono, 36f, ink, o, spacing = 0.12f, alpha = 0.85f)
-        val text = "${r.sport.label.uppercase()}  ·  ${Format.duration(r.movingMs)}  ·  ${paceOrSpeed(r).uppercase()}"
-        fitLine(line, text, W - 2 * PAD, minSize = 26f)
+        val line = paint(f.bold, 50f, ink, o)
+        val text = "${r.sport.label} in ${Format.duration(r.movingMs)}, ${paceOrSpeed(r)}"
+        fitLine(line, text, W - 2 * PAD, minSize = 30f)
         y += 36f
         c.drawText(text, PAD, y, line)
         return crop(bmp, (y + PAD).toInt())
@@ -229,24 +226,24 @@ object ShareRenderer {
         val cx = W / 2f
         var y = PAD
 
-        val top = paint(f.mono, 40f, ink, o, spacing = 0.3f, alpha = 0.85f).apply { textAlign = Paint.Align.CENTER }
-        y += 40f
-        c.drawText("${r.sport.label.uppercase()} · ${dateShort(r.startTimeMs).uppercase()}", cx, y, top)
+        val top = paint(f.bold, 54f, ink, o).apply { textAlign = Paint.Align.CENTER }
+        y += 44f
+        c.drawText("${r.sport.label}, ${dateShort(r.startTimeMs)}", cx, y, top)
         y += 20f
 
-        val big = paint(f.bold, 320f, ink, o, spacing = -0.05f, tnum = true).apply { textAlign = Paint.Align.CENTER }
+        val big = paint(f.figure, 300f, ink, o, spacing = -0.07f)
         fitLine(big, Format.km(r.distanceM), W - 2 * PAD, minSize = 160f)
         y += -big.fontMetrics.ascent * 0.9f
-        c.drawText(Format.km(r.distanceM), cx, y, big)
+        drawFigure(c, Format.km(r.distanceM), cx - figureWidth(Format.km(r.distanceM), big) / 2f, y, big)
         y += 60f
 
-        val kms = paint(f.monoBold, 44f, ink, o, spacing = 0.42f).apply { textAlign = Paint.Align.CENTER }
-        y += 44f
+        val kms = paint(f.regular, 60f, ink, o).apply { textAlign = Paint.Align.CENTER }
+        y += 48f
         c.drawText(Format.distWord, cx, y, kms)
         y += 40f
 
-        val sub = paint(f.regular, 54f, ink, o, alpha = 0.85f).apply { textAlign = Paint.Align.CENTER }
-        val subText = "${Format.duration(r.movingMs)}  ·  ${paceOrSpeed(r)}"
+        val sub = paint(f.bold, 54f, ink, o).apply { textAlign = Paint.Align.CENTER }
+        val subText = "${Format.duration(r.movingMs)}, ${paceOrSpeed(r)}"
         fitLine(sub, subText, W - 2 * PAD, minSize = 36f)
         y += 54f
         c.drawText(subText, cx, y, sub)
@@ -258,23 +255,18 @@ object ShareRenderer {
         val bmp = Bitmap.createBitmap(W, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val plain = o.copy(shadow = false)
-        c.drawColor(BG)
+        c.drawColor(DEEP)
 
-        // Route panel: your photo, or a faint grid
+        // Route panel: your photo, or the pine hill
         val panel = RectF(0f, 0f, W.toFloat(), 600f)
         if (photo != null) {
             drawCover(c, photo, panel)
             c.drawRect(
                 0f, panel.bottom - 220f, W.toFloat(), panel.bottom,
-                Paint().apply { shader = LinearGradient(0f, panel.bottom - 220f, 0f, panel.bottom, BG and 0x00FFFFFF, BG, Shader.TileMode.CLAMP) },
+                Paint().apply { shader = LinearGradient(0f, panel.bottom - 220f, 0f, panel.bottom, DEEP and 0x00FFFFFF, DEEP, Shader.TileMode.CLAMP) },
             )
         } else {
-            c.drawRect(panel, Paint().apply { color = SURFACE })
-            val grid = Paint().apply { color = HAIRLINE; strokeWidth = 2f }
-            var gx = 0f
-            while (gx < W) { c.drawLine(gx, 0f, gx, panel.bottom, grid); gx += 72f }
-            var gy = 0f
-            while (gy < panel.bottom) { c.drawLine(0f, gy, W.toFloat(), gy, grid); gy += 72f }
+            drawHill(c, panel, seed = 2)
         }
         if (r.points.size >= 2 && (photo == null || o.showRoute)) {
             drawRoute(c, r.points, RectF(PAD + 40f, 64f, W - PAD - 40f, panel.bottom - 64f), ACCENT, 14f, glow = true)
@@ -282,8 +274,8 @@ object ShareRenderer {
 
         var y = panel.bottom + 64f
         y += 32f
-        val dateLine = "${r.sport.label.uppercase()} · ${dateLong(r.startTimeMs).uppercase()}"
-        val datePaint = paint(f.mono, 32f, MUTED, plain, spacing = 0.16f)
+        val dateLine = "${r.sport.label}, ${dateLong(r.startTimeMs)}"
+        val datePaint = paint(f.regular, 42f, MUTED, plain)
         fitLine(datePaint, dateLine, W - 2 * PAD, minSize = 24f)
         c.drawText(dateLine, PAD, y, datePaint)
         y += 18f
@@ -291,25 +283,23 @@ object ShareRenderer {
         y += 64f
         c.drawText(ellipsize(r.title, title, W - 2 * PAD), PAD, y, title)
 
-        val big = paint(f.bold, 190f, if (o.ink == Ink.YELLOW) ACCENT else INK, plain, spacing = -0.04f, tnum = true)
+        val big = paint(f.figure, 190f, if (o.ink == Ink.YELLOW) ACCENT else INK, plain, spacing = -0.07f)
         val km = Format.km(r.distanceM)
         val unit = paint(f.regular, 70f, MUTED, plain)
         fitHero(big, unit, km, W - 2 * PAD)
         y += 30f + -big.fontMetrics.ascent * 0.9f
-        c.drawText(km, PAD, y, big)
-        c.drawText(" ${Format.distUnit}", PAD + big.measureText(km), y, unit)
+        c.drawText(" ${Format.distUnit}", PAD + drawFigure(c, km, PAD, y, big), y, unit)
         y += 56f
 
         statRow(c, f, plain.copy(ink = Ink.WHITE), r, y, labelColor = MUTED, valueColor = INK)
 
         // Footer
         val footY = h - PAD
-        c.drawText("MERIDIAN", PAD, footY, paint(f.monoBold, 34f, ACCENT, plain, spacing = 0.32f))
-        drawMark(c, W - PAD - 28f, footY - 12f, 28f)
+        c.drawText("Meridian", PAD, footY, paint(f.bold, 46f, ACCENT, plain))
         return bmp
     }
 
-    /** TIME · PACE/SPEED · CLIMB in three columns starting at [top]. */
+    /** Time, pace or speed, and climb in three columns starting at [top]. */
     private fun statRow(
         c: Canvas,
         f: Fonts,
@@ -321,13 +311,13 @@ object ShareRenderer {
     ) {
         val col = (W - 2 * PAD) / 3f
         val items = listOf(
-            "TIME" to Format.duration(r.movingMs),
-            (if (r.sport.showsSpeed) Format.speedUnit.uppercase() else "PACE ${Format.paceUnit.uppercase()}") to
+            "Time" to Format.duration(r.movingMs),
+            (if (r.sport.showsSpeed) "Speed, ${Format.speedUnit}" else "Pace ${Format.paceUnit}") to
                 (if (r.sport.showsSpeed) Format.speedKmh(r.avgSpeed) else Format.pace(r.avgPaceSecPerKm)),
-            "CLIMB M" to Format.meters(r.elevationGainM),
+            "Climb, m" to Format.meters(r.elevationGainM),
         )
-        val label = paint(f.mono, 32f, labelColor, o, spacing = 0.18f, alpha = if (labelColor == o.ink.argb) 0.8f else 1f)
-        val value = paint(f.bold, 100f, valueColor, o, spacing = -0.02f, tnum = true)
+        val label = paint(f.regular, 40f, labelColor, o)
+        val value = paint(f.figure, 100f, valueColor, o, spacing = -0.06f)
         // Long times such as 3:27:52 used to run into the pace column; columns now make room.
         val layout = StatLayout.columns(PAD, col * 3, baseSize = 100f, minSize = 60f, minGap = 44f) { size ->
             value.textSize = size
@@ -350,31 +340,28 @@ object ShareRenderer {
         val c = Canvas(bmp)
         val plain = ShareOptions(shadow = false)
         val s = review.summary
-        c.drawColor(BG)
+        c.drawColor(DEEP)
 
-        // Yellow header
-        c.drawRect(RectF(0f, 0f, W.toFloat(), 820f), Paint().apply { color = ACCENT })
-        c.drawText("MERIDIAN", PAD, PAD + 60f, paint(f.monoBold, 38f, BG, plain, spacing = 0.32f))
-        val name = if (review.period == Period.YEAR) "${review.start.year}"
-        else review.start.month.getDisplayName(TextStyle.FULL, Locale.getDefault())
-        val nameSize = if (review.period == Period.YEAR) 330f else 190f
-        val namePaint = paint(f.bold, nameSize, BG, plain, spacing = -0.05f)
-        c.drawText(name, PAD - 8f, 620f, namePaint)
-        c.drawText(
-            if (review.period == Period.YEAR) "MY YEAR IN MOTION" else "MY ${review.start.year} · MONTH IN MOTION",
-            PAD, 730f, paint(f.monoBold, 40f, BG, plain, spacing = 0.28f),
-        )
+        // The pine hill, with the name in sun yellow
+        drawHill(c, RectF(0f, 0f, W.toFloat(), 820f), seed = 3)
+        c.drawText("Meridian", PAD, PAD + 60f, paint(f.bold, 54f, INK, plain))
+        val year = review.period == Period.YEAR
+        val name = if (year) "${review.start.year}" else review.start.month.getDisplayName(TextStyle.FULL, Locale.getDefault())
+        val namePaint = paint(f.bold, if (year) 330f else 190f, ACCENT, plain, spacing = -0.05f)
+        fitLine(namePaint, name, W - 2 * PAD, minSize = 100f)
+        c.drawText(name, PAD - 8f, 610f, namePaint)
+        c.drawText(if (year) "My year in motion" else "My month in motion, ${review.start.year}", PAD, 710f, paint(f.bold, 58f, INK, plain))
 
         // Stats grid
-        val label = paint(f.mono, 32f, MUTED, plain, spacing = 0.18f)
-        val value = paint(f.bold, 108f, INK, plain, spacing = -0.03f, tnum = true)
+        val label = paint(f.regular, 46f, MUTED, plain)
+        val value = paint(f.figure, 108f, INK, plain, spacing = -0.06f)
         val unit = paint(f.regular, 48f, MUTED, plain)
         val colW = (W - 2 * PAD) / 2f
         val cells = listOf(
-            Triple("DISTANCE", Format.dist1(s.distanceM), Format.distUnit),
-            Triple("TIME", hoursMinutes(s.movingMs), null),
-            Triple("ACTIVITIES", "${s.count}", null),
-            Triple("CLIMB", String.format(Locale.US, "%,d", s.elevationM.toInt()), "m"),
+            Triple("Distance", Format.dist1(s.distanceM), Format.distUnit),
+            Triple("Time", hoursMinutes(s.movingMs), "h"),
+            Triple("Activities", "${s.count}", null),
+            Triple("Climb", String.format(Locale.US, "%,d", s.elevationM.toInt()), "m"),
         )
         cells.forEachIndexed { i, (l, v, u) ->
             val x = PAD + (i % 2) * colW
@@ -383,8 +370,8 @@ object ShareRenderer {
             value.textSize = 108f
             unit.textSize = 48f
             fitHero(value, unit, v, colW - 32f, u?.let { " $it" } ?: "")
-            c.drawText(v, x, top + 130f, value)
-            if (u != null) c.drawText(" $u", x + value.measureText(v), top + 130f, unit)
+            val wide = drawFigure(c, v, x, top + 130f, value)
+            if (u != null) c.drawText(" $u", x + wide, top + 130f, unit)
         }
 
         // Bars
@@ -401,20 +388,19 @@ object ShareRenderer {
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = when {
                     b == peak -> ACCENT
-                    b.distanceM > 0 -> BAR
-                    else -> HAIRLINE
+                    b.distanceM > 0 -> MUTED
+                    else -> CONTOUR
                 }
             }
             c.drawRoundRect(RectF(cx - barW / 2, chartBottom - bh, cx + barW / 2, chartBottom), barW / 2, barW / 2, p)
         }
         if (peak != null) {
             c.drawText(
-                "${if (review.period == Period.YEAR) "BIGGEST MONTH" else "BIGGEST DAY"} · ${peak.fullLabel.uppercase()}",
-                PAD, chartBottom + 70f, paint(f.mono, 32f, MUTED, plain, spacing = 0.16f),
+                "Biggest ${if (year) "month" else "day"}: ${peak.fullLabel}",
+                PAD, chartBottom + 80f, paint(f.regular, 46f, MUTED, plain),
             )
         }
 
-        drawMark(c, W - PAD - 30f, h - PAD - 14f, 30f)
         return bmp
     }
 
@@ -503,13 +489,35 @@ object ShareRenderer {
         c.drawCircle(px(0), py(0), width * 1.1f, dot)
     }
 
-    /** The Meridian globe mark, centred at (cx, cy). */
-    private fun drawMark(c: Canvas, cx: Float, cy: Float, r: Float) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = r * 0.1f; color = 0x66F4F2EA }
-        c.drawCircle(cx, cy, r, p)
-        p.color = ACCENT
-        p.strokeWidth = r * 0.2f
-        c.drawOval(RectF(cx - r * 0.44f, cy - r, cx + r * 0.44f, cy + r), p)
+    /** A panel of pine with contour lines, like the hills in the app. */
+    private fun drawHill(c: Canvas, box: RectF, seed: Int) {
+        val k = 2.7f
+        c.save()
+        c.clipRect(box)
+        c.translate(box.left, box.top)
+        c.drawColor(BG)
+        val lines = contourPath(box.width() / k, box.height() / k, k, seed).asAndroidPath()
+        c.drawPath(lines, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.3f * k; strokeCap = Paint.Cap.ROUND; color = CONTOUR })
+        c.restore()
+    }
+
+    // The number font gives "." a full digit's width, which looks like a gap at these sizes.
+    private const val POINT_TUCK = 0.17f
+
+    private fun figureWidth(text: String, p: Paint): Float = p.measureText(text) - if ('.' in text) (2 * POINT_TUCK - 0.05f) * p.textSize else 0f
+
+    /** Draws a number from [x] with its decimal point tucked in, and returns its width. */
+    private fun drawFigure(c: Canvas, text: String, x: Float, y: Float, p: Paint): Float {
+        val at = text.indexOf('.')
+        if (at < 0) c.drawText(text, x, y, p)
+        else {
+            val tuck = POINT_TUCK * p.textSize
+            val point = x + p.measureText(text, 0, at) - tuck
+            c.drawText(text, 0, at, x, y, p)
+            c.drawText(".", point, y, p)
+            c.drawText(text, at + 1, text.length, point + p.measureText(".") - tuck, y, p)
+        }
+        return figureWidth(text, p)
     }
 
     private fun crop(bmp: Bitmap, height: Int): Bitmap {
@@ -529,11 +537,11 @@ object ShareRenderer {
 
     private fun hoursMinutes(ms: Long): String {
         val mins = ms / 60_000
-        return "${mins / 60}h ${String.format(Locale.US, "%02d", mins % 60)}m"
+        return String.format(Locale.US, "%d:%02d", mins / 60, mins % 60)
     }
 
     private val shortFmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
-    private val longFmt = DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", Locale.getDefault())
+    private val longFmt = DateTimeFormatter.ofPattern("EEE, MMM d, h:mm a", Locale.getDefault())
     private fun dateShort(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(shortFmt)
     private fun dateLong(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(longFmt)
 }

@@ -19,6 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -31,6 +33,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.meridian.tracker.data.ActivityProfile
@@ -40,6 +45,7 @@ import com.meridian.tracker.ui.theme.MColors
 import com.meridian.tracker.ui.theme.MType
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -66,15 +72,15 @@ fun ProfileCharts(profile: ActivityProfile, sport: Sport, modifier: Modifier = M
                     sport.showsSpeed -> "${Format.speedKmh(v)} ${Format.speedUnit}"
                     else -> "${Format.paceFromSpeed(v)} ${Format.paceUnit}"
                 }
-                "$value  ·  ${distanceLabel(i)}"
-            } ?: if (sport.showsSpeed) "AVG ${Format.speedKmh(avg)} ${Format.speedUnit}" else "AVG ${Format.paceFromSpeed(avg)} ${Format.paceUnit}"
+                "$value at ${distanceLabel(i)}"
+            } ?: if (sport.showsSpeed) "Average ${Format.speedKmh(avg)} ${Format.speedUnit}" else "Average ${Format.paceFromSpeed(avg)} ${Format.paceUnit}"
 
-            ChartHeader(if (sport.showsSpeed) "SPEED" else "PACE", readout, highlighted = scrub != null)
+            ChartHeader(if (sport.showsSpeed) "Speed" else "Pace", readout, highlighted = scrub != null)
             Spacer(Modifier.height(10.dp))
             LineChart(
                 values = speeds,
-                lineColor = MColors.Accent,
-                fillTop = MColors.Accent.copy(alpha = 0.28f),
+                lineColor = MColors.Chart,
+                fillTop = MColors.Chart.copy(alpha = 0.2f),
                 floorAtZero = false,
                 scrub = scrub,
                 onScrub = { i ->
@@ -90,9 +96,9 @@ fun ProfileCharts(profile: ActivityProfile, sport: Sport, modifier: Modifier = M
             val elev = samples.map { it.elevation }
             val readout = scrub?.let { i ->
                 val v = elev[i]
-                "${if (v == null) "—" else "${v.roundToInt()} m"}  ·  ${distanceLabel(i)}"
+                "${if (v == null) "—" else "${v.roundToInt()} m"} at ${distanceLabel(i)}"
             } ?: "${profile.minElevation?.roundToInt()}–${profile.maxElevation?.roundToInt()} m"
-            ChartHeader("ELEVATION", readout, highlighted = scrub != null)
+            ChartHeader("Elevation", readout, highlighted = scrub != null)
             Spacer(Modifier.height(10.dp))
             LineChart(
                 values = elev,
@@ -108,8 +114,8 @@ fun ProfileCharts(profile: ActivityProfile, sport: Sport, modifier: Modifier = M
 
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth()) {
-            Text("0 ${Format.distUnit}", style = MType.Label, modifier = Modifier.weight(1f))
-            Text(String.format(Locale.US, "%.1f ${Format.distUnit}", profile.totalM / Format.unitMeters), style = MType.Label)
+            Text("0 ${Format.distUnit}", style = MType.Small, modifier = Modifier.weight(1f))
+            Text(String.format(Locale.US, "%.1f ${Format.distUnit}", profile.totalM / Format.unitMeters), style = MType.Small)
         }
     }
 }
@@ -117,10 +123,10 @@ fun ProfileCharts(profile: ActivityProfile, sport: Sport, modifier: Modifier = M
 @Composable
 internal fun ChartHeader(title: String, readout: String, highlighted: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MType.Label, modifier = Modifier.weight(1f))
+        Text(title, style = MType.Heading, modifier = Modifier.weight(1f))
         Text(
-            readout.uppercase(),
-            style = MType.Label.copy(color = if (highlighted) MColors.Accent else MColors.Text),
+            readout,
+            style = MType.Small.copy(color = if (highlighted) MColors.Accent else MColors.Text, fontFeatureSettings = "tnum"),
             textAlign = TextAlign.End,
         )
     }
@@ -227,50 +233,6 @@ internal fun LineChart(
     }
 }
 
-/** Seven bars, Monday to Sunday. Today's bar is highlighted. */
-@Composable
-fun WeekBars(distancesM: List<Double>, todayIndex: Int, modifier: Modifier = Modifier) {
-    val days = listOf("M", "T", "W", "T", "F", "S", "S")
-    val maxDistance = max(distancesM.maxOrNull() ?: 0.0, 1.0)
-    Column(modifier) {
-        Canvas(
-            Modifier
-                .fillMaxWidth()
-                .height(72.dp)
-                .semantics { contentDescription = "Distance per day this week" }
-        ) {
-            val slot = size.width / 7f
-            val barW = slot * 0.42f
-            distancesM.forEachIndexed { i, d ->
-                val cx = slot * i + slot / 2
-                val color = when {
-                    i == todayIndex -> MColors.Accent
-                    d > 0 -> MColors.Bar
-                    else -> MColors.Hairline
-                }
-                val barH = if (d > 0) max((d / maxDistance * size.height).toFloat(), barW) else barW * 0.6f
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(cx - barW / 2, size.height - barH),
-                    size = Size(barW, barH),
-                    cornerRadius = CornerRadius(barW / 2, barW / 2),
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-            days.forEachIndexed { i, d ->
-                Text(
-                    d,
-                    style = MType.Label.copy(color = if (i == todayIndex) MColors.Accent else MColors.Faint),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
-}
-
 /**
  * Bars for a week, month or year. Tap or drag across to select a bar; [selected] is shown in
  * the accent colour and everything else steps back.
@@ -285,11 +247,15 @@ fun PeriodBars(
     highlight: Int? = null,
     labelEvery: Int = 1,
     height: androidx.compose.ui.unit.Dp = 150.dp,
+    /** Writes the value above the selected (or highlighted) bar. */
+    valueLabel: ((Double) -> String)? = null,
 ) {
     val n = values.size
     if (n == 0) return
     val maxValue = max(values.maxOrNull() ?: 0.0, 1.0)
     fun indexAt(x: Float, width: Float) = ((x / width) * n).toInt().coerceIn(0, n - 1)
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MType.Figure
 
     Column(modifier) {
         Canvas(
@@ -314,28 +280,26 @@ fun PeriodBars(
         ) {
             val slot = size.width / n
             val barW = (slot * if (n > 14) 0.62f else 0.46f).coerceAtMost(28.dp.toPx())
-            for (k in 1..3) {
-                val y = size.height * k / 4f
-                drawLine(MColors.Hairline, Offset(0f, y), Offset(size.width, y), 1f)
-            }
+            val room = if (valueLabel != null) 26.dp.toPx() else 0f
+            drawLine(MColors.Stroke, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
             values.forEachIndexed { i, v ->
+                if (v <= 0) return@forEachIndexed
                 val cx = slot * i + slot / 2
                 val isSel = i == selected
                 val color = when {
-                    isSel -> MColors.Accent
-                    selected == null && i == highlight -> MColors.Accent
-                    selected != null -> MColors.Bar.copy(alpha = 0.55f)
-                    v > 0 -> MColors.Bar
-                    else -> MColors.Hairline
+                    isSel -> MColors.Chart
+                    selected == null && i == highlight -> MColors.Chart
+                    else -> MColors.Bar
                 }
-                val minH = barW * 0.5f
-                val barH = if (v > 0) max((v / maxValue * size.height).toFloat(), barW) else minH
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(cx - barW / 2, size.height - barH),
-                    size = Size(barW, barH),
-                    cornerRadius = CornerRadius(barW / 2, barW / 2),
-                )
+                val barH = max((v / maxValue * (size.height - room)).toFloat(), 4.dp.toPx())
+                val r = CornerRadius(min(5.dp.toPx(), barW / 3))
+                val top = size.height - barH
+                drawPath(Path().apply { addRoundRect(RoundRect(Rect(cx - barW / 2, top, cx + barW / 2, size.height), topLeft = r, topRight = r)) }, color)
+                if (valueLabel != null && (isSel || selected == null && i == highlight)) {
+                    val text = measurer.measure(valueLabel(v), labelStyle)
+                    val x = (cx - text.size.width / 2f).coerceIn(0f, max(0f, size.width - text.size.width))
+                    drawText(text, topLeft = Offset(x, top - text.size.height - 2.dp.toPx()))
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -344,10 +308,9 @@ fun PeriodBars(
                 val show = i % labelEvery == 0 || i == labels.lastIndex
                 Text(
                     if (show) l else "",
-                    style = MType.Label.copy(
-                        color = if (i == selected || (selected == null && i == highlight)) MColors.Accent else MColors.Faint,
-                        fontSize = MType.Label.fontSize * 0.9f,
-                    ),
+                    style = (i == selected || (selected == null && i == highlight)).let { on ->
+                        MType.Small.copy(color = if (on) MColors.Text else MColors.Muted, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
+                    },
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     softWrap = false,

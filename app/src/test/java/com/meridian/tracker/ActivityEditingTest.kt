@@ -50,6 +50,25 @@ class ActivityEditingTest {
         assertEquals(400.0, t.partialSplitM, 20.0)
     }
 
+    @Test fun milesAreMeasuredFromTheRoute() {
+        val mile = 1609.344
+        val r = record(1200) // about 3.6 km at 3 m/s
+        assertEquals(Triple(r.splitsMs, r.partialSplitM, r.partialSplitMs), ActivityEditing.splits(r, 1000.0))
+        val (full, restM, restMs) = ActivityEditing.splits(r, mile)
+        assertEquals(2, full.size)
+        full.forEach { assertEquals(mile / 3.0 * 1000, it.toDouble(), 1500.0) }
+        assertEquals(r.distanceM, full.size * mile + restM, 0.01)
+        assertEquals(r.movingMs, full.sum() + restMs)
+    }
+
+    @Test fun milesWithoutARouteAreEvenAndMissingSplitsStayMissing() {
+        val indoor = record().copy(sport = Sport.TREADMILL, points = emptyList(), distanceM = 5000.0, movingMs = 1_800_000, splitsMs = List(5) { 360_000L }, partialSplitM = 0.0, partialSplitMs = 0)
+        val (full, restM, _) = ActivityEditing.splits(indoor, 1609.344)
+        assertEquals(listOf(579_364L, 579_364L, 579_364L), full)
+        assertEquals(5000 - 3 * 1609.344, restM, 0.01)
+        assertTrue(ActivityEditing.splits(indoor.copy(splitsMs = emptyList()), 1609.344).first.isEmpty())
+    }
+
     @Test fun heartRateAndStepsFollowTheTrim() {
         val r = record()
         val t = ActivityEditing.trim(r, t0 + 100_000L, t0 + 300_000L)!!

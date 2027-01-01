@@ -1,7 +1,5 @@
 package com.meridian.tracker.ui.components
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -15,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,10 +23,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -57,32 +58,40 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.meridian.tracker.tracking.GpsQuality
 import com.meridian.tracker.tracking.Sport
 import com.meridian.tracker.tracking.TrackPoint
+import com.meridian.tracker.ui.theme.Instrument
 import com.meridian.tracker.ui.theme.MColors
 import com.meridian.tracker.ui.theme.MType
-import kotlinx.coroutines.launch
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
+import kotlinx.coroutines.launch
 
 // ---- Stats -----------------------------------------------------------------------------------
 
 @Composable
 fun StatCell(label: String, value: String, unit: String?, modifier: Modifier = Modifier, big: Boolean = false) {
     Column(modifier) {
-        Text(label.uppercase(), style = MType.Label)
-        Spacer(Modifier.height(6.dp))
+        Text(label, style = MType.Small)
+        Spacer(Modifier.height(2.dp))
         Row(verticalAlignment = Alignment.Bottom) {
-            val base = if (big) MType.BigNumber else MType.BigNumber.copy(fontSize = MType.BigNumber.fontSize * 0.8f)
+            // Numbers wear the mono figures; words ("Saturday") stay in the text face.
+            val face = if (value.any { it.isDigit() }) MType.Figure else MType.BigNumber
+            val base = face.copy(fontSize = if (big) 28.sp else 22.sp, lineHeight = if (big) 34.sp else 28.sp)
             // Long values such as 3:27:52 step down a size instead of wrapping into the next column.
             val style = if (value.length >= 7) base.copy(fontSize = base.fontSize * 0.82f) else base
             Text(value, style = style, maxLines = 1, softWrap = false)
@@ -121,8 +130,7 @@ fun GpsPill(quality: GpsQuality, accuracyM: Float?, modifier: Modifier = Modifie
     val (dotColor, label) = when (quality) {
         GpsQuality.SEARCHING -> MColors.Danger to "Finding GPS"
         GpsQuality.WEAK -> MColors.Danger to "Weak GPS"
-        GpsQuality.GOOD -> MColors.Accent to "GPS ±${accuracyM?.toInt() ?: "–"} m"
-        GpsQuality.STRONG -> MColors.Accent to "GPS ±${accuracyM?.toInt() ?: "–"} m"
+        GpsQuality.GOOD, GpsQuality.STRONG -> MColors.Chart to (accuracyM?.let { "GPS ±${it.toInt()} m" } ?: "GPS ready")
     }
     val pulse = rememberInfiniteTransition(label = "gps")
     val alpha by pulse.animateFloat(
@@ -134,10 +142,9 @@ fun GpsPill(quality: GpsQuality, accuracyM: Float?, modifier: Modifier = Modifie
     val searching = quality == GpsQuality.SEARCHING || quality == GpsQuality.WEAK
     Row(
         modifier
-            .clip(CircleShape)
-            .background(MColors.Bg.copy(alpha = 0.78f))
-            .border(1.dp, MColors.Stroke, CircleShape)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .shadow(6.dp, CircleShape)
+            .background(MColors.Surface)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -148,42 +155,57 @@ fun GpsPill(quality: GpsQuality, accuracyM: Float?, modifier: Modifier = Modifie
                 .background(dotColor.copy(alpha = if (searching) alpha else 1f))
         )
         Spacer(Modifier.width(8.dp))
-        Text(label.uppercase(), style = MType.Label.copy(color = MColors.Text))
+        Text(label, style = MType.Small.copy(color = MColors.Text, fontWeight = FontWeight.Bold))
     }
 }
 
 // ---- Sport selector ----------------------------------------------------------------------------
 
+/** Mono figures give the dot a whole digit's width. At display sizes that reads as a gap, so borrow the text font's narrow dot. */
+fun tightDot(text: String): AnnotatedString = buildAnnotatedString {
+    append(text)
+    val dot = text.indexOf('.')
+    if (dot > 0) addStyle(SpanStyle(fontFamily = Instrument), dot, dot + 1)
+}
+
 @Composable
-fun SportSelector(selected: Sport, onSelect: (Sport) -> Unit, modifier: Modifier = Modifier) {
-    // Six sports can be wider than the screen, so the pill scrolls instead of squeezing the names.
-    Row(
-        modifier
-            .clip(CircleShape)
-            .background(MColors.Surface2)
-            .horizontalScroll(rememberScrollState())
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Sport.entries.forEach { sport ->
-            val isSelected = sport == selected
-            val bg by animateColorAsState(if (isSelected) MColors.Accent else Color.Transparent, label = "sportBg")
-            val fg by animateColorAsState(if (isSelected) MColors.OnAccent else MColors.Muted, label = "sportFg")
-            Box(
-                Modifier
-                    .widthIn(min = 64.dp)
-                    .height(44.dp)
-                    .clip(CircleShape)
-                    .background(bg)
-                    .clickable(role = Role.Tab) { onSelect(sport) }
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(sport.short, style = MType.Button.copy(color = fg), maxLines = 1)
-            }
-        }
+fun SportSelector(selected: Sport, onSelect: (Sport) -> Unit, modifier: Modifier = Modifier, edge: Dp = 0.dp) {
+    // Six sports are wider than the screen, so the row scrolls instead of squeezing the names.
+    Row(modifier.horizontalScroll(rememberScrollState()).padding(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Sport.entries.forEach { sport -> SportChip(sport, sport == selected) { onSelect(sport) } }
     }
 }
+
+/** A sport to pick, or "All" when [sport] is null. */
+@Composable
+fun SportChip(sport: Sport?, selected: Boolean, onClick: () -> Unit) {
+    val bg by animateColorAsState(if (selected) MColors.Pine else MColors.Surface2, label = "sportBg")
+    val fg by animateColorAsState(if (selected) MColors.OnPine else MColors.Text, label = "sportFg")
+    Row(
+        Modifier
+            .height(48.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .semantics { this.selected = selected }
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (sport != null) {
+            Icon(sport.icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(sport?.short ?: "All", style = MType.Button.copy(color = fg), maxLines = 1)
+    }
+}
+
+val Sport.icon: ImageVector
+    get() = when (this) {
+        Sport.RUN, Sport.TREADMILL -> MIcons.Runner
+        Sport.TRAIL_RUN, Sport.HIKE -> MIcons.Mountain
+        Sport.WALK -> MIcons.Walker
+        Sport.RIDE -> MIcons.Bike
+    }
 
 // ---- Buttons -----------------------------------------------------------------------------------
 
@@ -202,7 +224,7 @@ fun PillButton(
             .height(height)
             .clip(shape)
             .then(
-                if (filled) Modifier.background(MColors.Accent)
+                if (filled) Modifier.background(MColors.Sun)
                 else Modifier.border(1.dp, MColors.Stroke, shape).background(MColors.Surface2)
             )
             .clickable(role = Role.Button, onClick = onClick)
@@ -210,7 +232,7 @@ fun PillButton(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        val color = if (filled) MColors.OnAccent else MColors.Text
+        val color = if (filled) MColors.OnSun else MColors.Text
         if (icon != null) {
             Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
@@ -234,7 +256,7 @@ fun CircleIconButton(
             .clip(CircleShape)
             .then(
                 if (filled) Modifier.background(MColors.Accent)
-                else Modifier.background(MColors.Bg.copy(alpha = 0.78f)).border(1.dp, MColors.Stroke, CircleShape)
+                else Modifier.background(MColors.Surface).border(1.dp, MColors.Hairline, CircleShape)
             )
             .clickable(role = Role.Button, onClickLabel = contentDescription, onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
@@ -277,7 +299,7 @@ fun HoldButton(
                 val w = size.width * progress.value
                 if (w > 0f) {
                     drawRoundRect(
-                        color = MColors.Accent.copy(alpha = 0.9f),
+                        color = MColors.Sun,
                         size = Size(w, size.height),
                         cornerRadius = CornerRadius(size.height / 2, size.height / 2),
                     )
@@ -305,7 +327,7 @@ fun HoldButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        val fg = if (progress.value > 0.5f) MColors.OnAccent else MColors.Text
+        val fg = if (progress.value > 0.5f) MColors.OnSun else MColors.Text
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
@@ -325,6 +347,9 @@ fun RouteCanvas(
     strokeWidth: Dp = 4.dp,
     showGrid: Boolean = true,
     paddingFraction: Float = 0.12f,
+    color: Color = MColors.Accent,
+    /** False draws only the line, for small thumbnails. */
+    endpoints: Boolean = true,
 ) {
     Canvas(modifier) {
         if (showGrid) {
@@ -366,55 +391,15 @@ fun RouteCanvas(
             lastSegment = p.segment
         }
         val sw = strokeWidth.toPx()
-        drawPath(path, MColors.Accent.copy(alpha = 0.18f), style = Stroke(sw * 3.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawPath(path, MColors.Accent, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        if (endpoints) drawPath(path, color.copy(alpha = 0.18f), style = Stroke(sw * 3.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(path, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        if (!endpoints) return@Canvas
 
         val start = project(0)
         val end = project(points.lastIndex)
         drawCircle(MColors.Bg, sw * 1.6f, start)
         drawCircle(MColors.Text, sw * 1.6f, start, style = Stroke(sw * 0.8f))
-        drawCircle(MColors.Accent, sw * 1.5f, end)
-    }
-}
-
-// ---- Animated globe for onboarding -------------------------------------------------------------
-
-@Composable
-fun MeridianGlobe(modifier: Modifier = Modifier) {
-    val spin = rememberInfiniteTransition(label = "globe")
-    val phase by spin.animateFloat(
-        initialValue = 0f,
-        targetValue = (PI / 3).toFloat(),
-        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing)),
-        label = "phase",
-    )
-    Canvas(modifier) {
-        val r = min(size.width, size.height) / 2 * 0.92f
-        val c = Offset(size.width / 2, size.height / 2)
-        val line = 1.5.dp.toPx()
-        drawCircle(MColors.Text.copy(alpha = 0.28f), r, c, style = Stroke(line))
-        // latitude lines
-        for (k in listOf(-0.6f, -0.3f, 0f, 0.3f, 0.6f)) {
-            val y = c.y + r * k
-            val half = r * kotlin.math.sqrt(1 - k * k)
-            drawLine(MColors.Text.copy(alpha = 0.10f), Offset(c.x - half, y), Offset(c.x + half, y), line)
-        }
-        // rotating meridians
-        for (i in 0 until 6) {
-            val angle = phase + i * (PI / 6).toFloat()
-            val w = abs(r * cos(angle))
-            val front = sin(angle) > 0
-            drawOval(
-                MColors.Text.copy(alpha = if (front) 0.30f else 0.10f),
-                topLeft = Offset(c.x - w, c.y - r),
-                size = Size(2 * w, 2 * r),
-                style = Stroke(line),
-            )
-        }
-        // the Meridian: fixed, bold, yellow
-        val mw = r * 0.44f
-        drawOval(MColors.Accent, Offset(c.x - mw, c.y - r), Size(2 * mw, 2 * r), style = Stroke(line * 3.2f))
-        drawCircle(MColors.Accent, line * 3.4f, Offset(c.x + mw * 0.98f, c.y - r * 0.18f))
+        drawCircle(color, sw * 1.5f, end)
     }
 }
 
@@ -446,18 +431,19 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
     ) {
         options.forEachIndexed { i, label ->
             val isSelected = i == selected
-            val bg by animateColorAsState(if (isSelected) MColors.Accent else Color.Transparent, label = "segBg")
-            val fg by animateColorAsState(if (isSelected) MColors.OnAccent else MColors.Muted, label = "segFg")
+            val bg by animateColorAsState(if (!isSelected) Color.Transparent else if (MColors.palette.dark) MColors.Pine else MColors.Surface, label = "segBg")
+            val fg by animateColorAsState(if (isSelected) MColors.Text else MColors.Muted, label = "segFg")
             Box(
                 Modifier
                     .weight(1f)
-                    .height(44.dp)
+                    .heightIn(min = 44.dp)
                     .clip(CircleShape)
                     .background(bg)
+                    .semantics { this.selected = isSelected }
                     .clickable(role = Role.Tab) { onSelect(i) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, style = MType.Button.copy(color = fg), maxLines = 1)
+                Text(label, style = MType.Button.copy(color = fg), maxLines = if (' ' in label) 2 else 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
         }
     }
@@ -473,14 +459,14 @@ fun SportFilterRow(selected: Sport?, onSelect: (Sport?) -> Unit, modifier: Modif
 
 @Composable
 private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) MColors.Text else Color.Transparent, label = "pillBg")
-    val fg by animateColorAsState(if (selected) MColors.Bg else MColors.Text, label = "pillFg")
+    val bg by animateColorAsState(if (selected) MColors.Pine else Color.Transparent, label = "pillBg")
+    val fg by animateColorAsState(if (selected) MColors.OnPine else MColors.Text, label = "pillFg")
     Box(
         Modifier
             .height(36.dp)
             .clip(CircleShape)
             .background(bg)
-            .border(1.dp, if (selected) MColors.Text else MColors.Stroke, CircleShape)
+            .border(1.dp, if (selected) MColors.Pine else MColors.Stroke, CircleShape)
             .clickable(role = Role.Tab, onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,

@@ -11,14 +11,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.input.KeyboardType
-import com.meridian.tracker.data.Indoor
-import java.util.Locale
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.RangeSlider
@@ -31,27 +26,31 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.meridian.tracker.data.ActivityEdits
 import com.meridian.tracker.data.ActivityEditing
+import com.meridian.tracker.data.ActivityEdits
 import com.meridian.tracker.data.ActivityRecord
 import com.meridian.tracker.data.ActivityStore
+import com.meridian.tracker.data.Indoor
 import com.meridian.tracker.tracking.Sport
 import com.meridian.tracker.ui.Format
 import com.meridian.tracker.ui.components.RouteCanvas
 import com.meridian.tracker.ui.components.SportSelector
 import com.meridian.tracker.ui.theme.MColors
 import com.meridian.tracker.ui.theme.MType
+import java.util.Locale
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 /** Fix a saved activity: change its sport, trim a forgotten start or stop, or undo a trim. */
 @Composable
@@ -76,7 +75,7 @@ fun EditActivityDialog(record: ActivityRecord, onDismiss: () -> Unit) {
         title = { Text("Edit activity", style = MType.Heading) },
         text = {
             Column {
-                Text("SPORT", style = MType.Label)
+                Text("Sport", style = MType.Small)
                 Spacer(Modifier.height(8.dp))
                 SportSelector(
                     selected = record.sport,
@@ -216,8 +215,8 @@ private fun TrimDialog(record: ActivityRecord, onDone: (trimmed: Boolean) -> Uni
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     val t0 = points.first().time
-                    Text("START ${Format.duration(points[from].time - t0)}", style = MType.Label)
-                    Text("END ${Format.duration(points[to].time - t0)}", style = MType.Label)
+                    Text("Start ${Format.duration(points[from].time - t0)}", style = MType.Small)
+                    Text("End ${Format.duration(points[to].time - t0)}", style = MType.Small)
                 }
                 Spacer(Modifier.height(14.dp))
                 val p = preview
@@ -225,13 +224,13 @@ private fun TrimDialog(record: ActivityRecord, onDone: (trimmed: Boolean) -> Uni
                     when {
                         failed -> "Couldn't trim. Try a longer section."
                         p == null -> "That's too short to keep."
-                        else -> "${Format.km(p.distanceM)} ${Format.distUnit} · ${Format.duration(p.movingMs)} moving"
+                        else -> "${Format.km(p.distanceM)} ${Format.distUnit}, ${Format.duration(p.movingMs)} moving"
                     },
                     style = MType.Heading.copy(fontSize = MType.Heading.fontSize * 0.92f),
                 )
                 if (p != null && !unchanged) {
                     Text(
-                        "was ${Format.km(record.distanceM)} ${Format.distUnit} · ${Format.duration(record.movingMs)}",
+                        "was ${Format.km(record.distanceM)} ${Format.distUnit}, ${Format.duration(record.movingMs)}",
                         style = MType.Body.copy(color = MColors.Faint),
                     )
                 }

@@ -117,6 +117,13 @@ object HeartRate {
         return out
     }
 
+    /** The same range in words: "Up to 112", "113 to 131", "169 and up". */
+    fun zoneWords(zone: HrZone, max: Int = maxHr): String = when {
+        zone.fromPct == 0 -> "Up to ${zoneRange(zone, max).substringAfter('–')}"
+        zone.toPct == null -> "${zoneRange(zone, max).removeSuffix("+")} and up"
+        else -> zoneRange(zone, max).replace("–", " to ")
+    }
+
     /** Lower bpm of each zone for your max, e.g. "Zone 3 · 133–151". */
     fun zoneRange(zone: HrZone, max: Int = maxHr): String {
         val lo = (max * zone.fromPct / 100.0).roundToInt()

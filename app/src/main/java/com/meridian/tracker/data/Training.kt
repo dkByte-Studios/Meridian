@@ -5,7 +5,6 @@ import com.meridian.tracker.tracking.Sport
 import com.meridian.tracker.tracking.TrackPoint
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.exp
@@ -258,18 +257,22 @@ data class EarnedBadge(val def: BadgeDef, val recordId: String?, val dateMs: Lon
 
 object Badges {
 
+    private fun big(n: Int) = String.format(java.util.Locale.US, "%,d", n)
+
+    private val TOTAL_KM = listOf(50, 100, 250, 500, 1000, 2500)
+
     val ALL: List<BadgeDef> = buildList {
         add(BadgeDef("first", "First steps", "Record or import your first activity", "Milestones"))
         listOf(10, 25, 50, 100, 250).forEach { add(BadgeDef("count-$it", "$it activities", "Complete $it activities", "Milestones")) }
-        listOf(50, 100, 250, 500, 1000, 2500).forEach { add(BadgeDef("total-$it", "$it km club", "Cover $it km in total", "Distance")) }
+        TOTAL_KM.forEach { add(BadgeDef("total-$it", "${big(it)} km club", "Cover ${big(it)} km in total", "Distance")) }
         add(BadgeDef("d-5k", "5K", "Go 5 km in one activity", "Distance"))
         add(BadgeDef("d-10k", "10K", "Go 10 km in one activity", "Distance"))
         add(BadgeDef("d-half", "Half marathon", "Go 21.1 km in one activity", "Distance"))
         add(BadgeDef("d-full", "Marathon", "Go 42.2 km in one activity", "Distance"))
         add(BadgeDef("d-century", "Century ride", "Ride 100 km in one go", "Distance"))
-        listOf(3, 7, 14, 30).forEach { add(BadgeDef("streak-$it", "$it-day streak", "Be active $it days in a row", "Consistency")) }
+        listOf(3, 7, 14, 30).forEach { add(BadgeDef("streak-$it", "$it-day streak", "Reach a $it-day streak", "Consistency")) }
         listOf(500, 1000, 5000, 8849).forEach {
-            add(BadgeDef("climb-$it", if (it == 8849) "Everest" else "$it m climbed", "Climb $it m in total", "Climbing"))
+            add(BadgeDef("climb-$it", if (it == 8849) "Everest" else "${big(it)} m climbed", "Climb ${big(it)} m in total", "Climbing"))
         }
         add(BadgeDef("early", "Early bird", "Start an activity before 6 AM", "Habits"))
         add(BadgeDef("night", "Night owl", "Start an activity after 9 PM", "Habits"))
@@ -278,8 +281,15 @@ object Badges {
         add(BadgeDef("plan", "Plan complete", "Finish every session of a training plan", "Training"))
     }
 
+    /** The next total-distance badge and how many km it takes, or null once you have them all. */
+    fun nextTotal(records: List<ActivityRecord>): Pair<BadgeDef, Int>? {
+        val km = records.sumOf { it.distanceM } / 1000.0
+        val next = TOTAL_KM.firstOrNull { it > km } ?: return null
+        return ALL.first { it.id == "total-$next" } to next
+    }
+
     /** Badges earned, each with the activity that unlocked it. */
-    fun earned(records: List<ActivityRecord>, zone: ZoneId = ZoneId.systemDefault(), planCompletedMs: Long? = null): List<EarnedBadge> {
+    fun earned(records: List<ActivityRecord>, zone: ZoneId = ZoneId.systemDefault(), planCompletedMs: Long? = null, rest: Set<LocalDate> = emptySet()): List<EarnedBadge> {
         val byId = ALL.associateBy { it.id }
         val out = LinkedHashMap<String, EarnedBadge>()
         fun award(id: String, r: ActivityRecord?) {
@@ -298,7 +308,7 @@ object Badges {
             award("first", r)
             listOf(10, 25, 50, 100, 250).forEach { if (count >= it) award("count-$it", r) }
             total += r.distanceM
-            listOf(50, 100, 250, 500, 1000, 2500).forEach { if (total >= it * 1000.0) award("total-$it", r) }
+            TOTAL_KM.forEach { if (total >= it * 1000.0) award("total-$it", r) }
             if (r.sport != Sport.RIDE) {
                 if (r.distanceM >= 5_000) award("d-5k", r)
                 if (r.distanceM >= 10_000) award("d-10k", r)
@@ -316,7 +326,7 @@ object Badges {
             if (sports.size == 3) award("all3", r)
             val day = local.toLocalDate()
             if (day != lastDay) {
-                streak = if (lastDay != null && ChronoUnit.DAYS.between(lastDay, day) == 1L) streak + 1 else 1
+                streak = if (lastDay?.let { Stats.linked(it, day, rest) } == true) streak + 1 else 1
                 lastDay = day
                 days.add(day)
             }

@@ -120,20 +120,32 @@ object ActivityStore {
 
     /**
      * Changes one saved activity based on its latest version on disk. Returns the new version,
-     * or null if the activity no longer exists.
+     * or null if the activity no longer exists or its route can't be read right now (nothing is
+     * written then, so the route on disk stays safe).
      */
     suspend fun update(id: String, transform: (ActivityRecord) -> ActivityRecord): ActivityRecord? {
         val result = writeLock.withLock {
             withContext(Dispatchers.IO) {
                 val current = _activities.value.firstOrNull { it.id == id } ?: return@withContext null
-                val next = transform(current)
-                if (next == current) return@withContext current
+                val whole = withWholeRoute(current) ?: return@withContext null
+                val changed = transform(whole)
+                if (changed == whole) return@withContext current
+                // Same route: keep the lazy one, so the points don't stay in memory.
+                val next = if (changed.points === whole.points) changed.copy(points = current.points) else changed
                 writeLocked(listOf(next))
                 next
             }
         }
         if (result != null) onChanged?.invoke()
         return result
+    }
+
+    /** [r] with its route held in memory, or null when the route can't be read. */
+    private fun withWholeRoute(r: ActivityRecord): ActivityRecord? = try {
+        r.copy(points = r.points.readAll())
+    } catch (e: java.io.IOException) {
+        Log.w(TAG, "Leaving ${r.id} unchanged: its route can't be read", e)
+        null
     }
 
     /** Called after any saved activity changes (used for automatic backups). */
@@ -186,7 +198,8 @@ object ActivityStore {
         val result = writeLock.withLock {
             withContext(Dispatchers.IO) {
                 val current = _activities.value.firstOrNull { it.id == id } ?: return@withContext null
-                val trimmed = ActivityEditing.trim(current, fromMs, toMs) ?: return@withContext null
+                val whole = withWholeRoute(current) ?: return@withContext null
+                val trimmed = ActivityEditing.trim(whole, fromMs, toMs) ?: return@withContext null
                 val src = File(dir, "$id.json")
                 val copy = File(originalDir, "$id.json")
                 if (!copy.exists() && src.exists()) src.copyTo(copy)
@@ -233,9 +246,11 @@ object ActivityStore {
         onChanged?.invoke()
     }
 
-    /** JSON text for one activity (the same format used on disk and in backups). */
-    fun encode(record: ActivityRecord): String = toJson(record).toString()
+    /** The saved activity files. Backups copy them as they are, so nothing is lost in between. */
+    fun files(): List<File> =
+        dir.listFiles { f -> f.name.endsWith(".json") }?.toList() ?: throw java.io.IOException("Can't list saved activities")
 
+    /** Reads one activity from its JSON text (the same format on disk and in backups). */
     fun decode(json: String): ActivityRecord = fromJson(JSONObject(json))
 
     /** Total size of saved activities on disk, in bytes. */
@@ -345,7 +360,7 @@ object ActivityStore {
         put("partialM", r.partialSplitM)
         put("partialMs", r.partialSplitMs)
         put("points", JSONArray().apply {
-            r.points.forEach { p ->
+            r.points.readAll().forEach { p ->
                 put(JSONArray().apply {
                     put(p.lat)
                     put(p.lon)

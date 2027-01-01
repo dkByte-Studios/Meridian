@@ -27,13 +27,16 @@ object ActivityDetails {
     /** A 1 to 10 effort rating, or null when missing or out of range. */
     fun cleanEffort(value: Int?): Int? = value?.takeIf { it in 1..10 }
 
-    fun effortWord(rating: Int): String = when (rating) {
-        in 1..2 -> "Very easy"
-        in 3..4 -> "Easy"
-        in 5..6 -> "Moderate"
-        in 7..8 -> "Hard"
-        9 -> "Very hard"
-        else -> "All out"
+    /** The five answers to "How hard was it?" and the 1 to 10 rating each one stores. */
+    val EFFORTS = listOf("Easy" to 3, "Steady" to 5, "Hard" to 7, "Very hard" to 9, "All out" to 10)
+
+    /** Which of [EFFORTS] a 1 to 10 rating belongs to. */
+    fun effortIndex(rating: Int): Int = when (rating) {
+        in 1..4 -> 0
+        in 5..6 -> 1
+        in 7..8 -> 2
+        9 -> 3
+        else -> 4
     }
 }
 

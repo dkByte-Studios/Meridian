@@ -17,6 +17,9 @@ object MIcons {
     val Play: ImageVector by lazy {
         fill("play", "M8,5.5v13a1,1 0 0,0 1.5,0.86l10.2,-6.5a1,1 0 0,0 0,-1.72L9.5,4.64A1,1 0 0,0 8,5.5z")
     }
+    val Skip: ImageVector by lazy { fill("skip", "M6,5.5v13l9.5,-6.5z", "M17,5.5h2.4v13H17z") }
+    val Sound: ImageVector by lazy { stroke("sound", "M4,10v4h3l5,4V6L7,10z", "M15.5,9a4,4 0 0,1 0,6", "M18,6.5a8,8 0 0,1 0,11") }
+    val Muted: ImageVector by lazy { stroke("muted", "M4,10v4h3l5,4V6L7,10z", "M16,9.5l5,5", "M21,9.5l-5,5") }
     val Lock: ImageVector by lazy {
         stroke(
             "lock",
@@ -85,6 +88,13 @@ object MIcons {
             "M8,15a2,2 0 1,1 0,4a2,2 0 1,1 0,-4z",
         )
     }
+    val More: ImageVector by lazy {
+        fill("more", "M12,3.5a2,2 0 1,1 0,4a2,2 0 1,1 0,-4z", "M12,10a2,2 0 1,1 0,4a2,2 0 1,1 0,-4z", "M12,16.5a2,2 0 1,1 0,4a2,2 0 1,1 0,-4z")
+    }
+    /** A half-filled circle, for light and dark. */
+    val Contrast: ImageVector by lazy {
+        fill("contrast", "M12,3a9,9 0 1,0 0,18a9,9 0 1,0 0,-18zM12,5v14a7,7 0 0,1 0,-14z")
+    }
     val Calendar: ImageVector by lazy {
         stroke(
             "calendar",
@@ -118,6 +128,14 @@ object MIcons {
     }
     val Edit: ImageVector by lazy { stroke("edit", "M4,20h4L19,9l-4,-4L4,16z", "M13.5,6.5l4,4") }
     val Plus: ImageVector by lazy { stroke("plus", "M12,5v14", "M5,12h14") }
+    val Minus: ImageVector by lazy { stroke("minus", "M5,12h14") }
+    val Undo: ImageVector by lazy { stroke("undo", "M8,5L4,9l4,4", "M4,9h9a6,6 0 0,1 0,12H9") }
+    val Pin: ImageVector by lazy {
+        stroke("pin", "M12,21s7,-6.5 7,-11.5a7,7 0 0,0 -14,0C5,14.5 12,21 12,21z", "M12,7.2a2.3,2.3 0 1,1 0,4.6a2.3,2.3 0 1,1 0,-4.6z")
+    }
+    val Shuffle: ImageVector by lazy {
+        stroke("shuffle", "M3,7h4l10,10h4", "M18,14l3,3 -3,3", "M3,17h4l3,-3", "M14,10l3,-3h4", "M18,4l3,3 -3,3")
+    }
     val Camera: ImageVector by lazy {
         stroke(
             "camera",
@@ -148,7 +166,27 @@ object MIcons {
             "M6,16.5l4,-7h6l2,7", "M10,9.5l2.5,7h-6.5", "M14,6h3",
         )
     }
+    val Runner: ImageVector by lazy {
+        stroke("runner", "M15,2.7a1.8,1.8 0 1,1 0,3.6a1.8,1.8 0 1,1 0,-3.6z", "M6,9l4,-2 4,2 -2.5,5 3.5,3v4", "M11.5,14l-2,3H5", "M14,9l2,2.5h3")
+    }
+    val Walker: ImageVector by lazy {
+        stroke("walker", "M13,2.7a1.8,1.8 0 1,1 0,3.6a1.8,1.8 0 1,1 0,-3.6z", "M13,8l-2,6 3,3 1,4", "M11,14l-3,7", "M13,8l-4,2v3", "M13,9l2,3h3")
+    }
+    val Mountain: ImageVector by lazy { stroke("mountain", "M3,19l6,-11 4,7 2,-3 6,7z") }
+    val Route: ImageVector by lazy {
+        stroke(
+            "route",
+            "M6,17a2,2 0 1,1 0,4a2,2 0 1,1 0,-4z", "M18,3a2,2 0 1,1 0,4a2,2 0 1,1 0,-4z",
+            "M8,19h7a3.5,3.5 0 0,0 0,-7H9a3.5,3.5 0 0,1 0,-7h7",
+        )
+    }
+    val Flame: ImageVector by lazy {
+        stroke("flame", "M12,3c1,4 5,5.5 5,10.5a5,5 0 0,1 -10,0c0,-2 1,-3.2 2,-4 0.3,1.5 1,2.2 1.7,2.5C10.5,9 11,5.5 12,3z")
+    }
     val Warning: ImageVector by lazy { stroke("warning", "M12,4l9,16H3z", "M12,10v4", "M12,17h0.01") }
+
+    val Sunrise: ImageVector by lazy { stroke("sunrise", "M4,18h16", "M7.5,14.5a4.5,4.5 0 0,1 9,0", "M12,4v3", "M4.5,8l1.8,1.8", "M19.5,8l-1.8,1.8") }
+    val Moon: ImageVector by lazy { stroke("moon", "M19.5,14.5A8,8 0 1,1 9.5,4.5a6.5,6.5 0 0,0 10,10z") }
 
     private const val HEART =
         "M12,20C12,20 4.5,15.5 4.5,10A4.25,4.25 0 0,1 12,7.3A4.25,4.25 0 0,1 19.5,10C19.5,15.5 12,20 12,20z"

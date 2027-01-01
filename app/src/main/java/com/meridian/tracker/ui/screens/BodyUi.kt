@@ -54,14 +54,14 @@ fun BodyCard() {
         Column {
             LinkRow(
                 "Weight",
-                if (body.weightKnown) "$weightText · tap to change" else "Not set. Calories use a typical 70 kg until you add yours.",
-                badge = if (body.weightKnown) null else "ADD",
+                if (body.weightKnown) "$weightText" else "Not set. Calories use a typical 70 kg until you add yours.",
+                badge = if (body.weightKnown) null else "Add",
                 badgeWarn = !body.weightKnown,
             ) { editing = "weight" }
             HorizontalHairline()
             LinkRow(
                 "Birth year",
-                body.birthYear?.let { "$it · tap to change" } ?: "Optional. Makes heart-rate calories more accurate.",
+                body.birthYear?.let { "$it" } ?: "Optional. Makes heart-rate calories more accurate.",
             ) { editing = "year" }
             HorizontalHairline()
             Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {

@@ -1,5 +1,6 @@
 package com.meridian.tracker.ui.components
 
+import android.net.ConnectivityManager
 import android.view.Gravity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -31,6 +33,9 @@ import com.meridian.tracker.tracking.Fix
 import com.meridian.tracker.tracking.TrackPoint
 import com.meridian.tracker.ui.theme.MColors
 import com.meridian.tracker.ui.theme.MType
+import com.meridian.tracker.ui.theme.Palette
+import kotlinx.coroutines.delay
+import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
@@ -52,6 +57,9 @@ import org.maplibre.geojson.Point
 
 /** Dark basemap built on OpenStreetMap data (CARTO Dark Matter). Free, no API key. */
 internal const val DARK_STYLE_URL = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+
+/** The same map in daylight colours (CARTO Voyager). It uses the same tiles, so downloaded areas work for both. */
+private const val LIGHT_STYLE_URL = "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json"
 
 private const val SRC_ROUTE = "route"
 private const val SRC_START = "start"
@@ -88,14 +96,12 @@ fun RouteMap(
     val panCallback by rememberUpdatedState(onUserPan)
 
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
-    var style by remember { mutableStateOf<Style?>(null) }
     var failed by remember { mutableStateOf(false) }
     var hasCentered by remember { mutableStateOf(false) }
 
-    val mapView = rememberMapView()
+    val mapView = rememberMapView(MColors.palette.bg)
 
     LaunchedEffect(mapView) {
-        mapView.addOnDidFailLoadingMapListener { failed = true }
         mapView.getMapAsync { m ->
             m.uiSettings.apply {
                 isRotateGesturesEnabled = false
@@ -103,17 +109,17 @@ fun RouteMap(
                 isCompassEnabled = false
                 attributionGravity = Gravity.BOTTOM or Gravity.START
                 logoGravity = Gravity.BOTTOM or Gravity.START
-                setAttributionTintColor(MColors.Dark.muted.toArgb())
             }
             m.addOnCameraMoveStartedListener { reason ->
                 if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) panCallback()
             }
-            m.setStyle(Style.Builder().fromUri(DARK_STYLE_URL)) { s ->
-                addRouteLayers(s)
-                style = s
-            }
             map = m
         }
+    }
+
+    val style = rememberThemedStyle(mapView, map, onFailed = { failed = true }) { s, look ->
+        addRouteLayers(s, look)
+        failed = false
     }
 
     // Keep the map's logo and attribution visible above whatever panel covers the bottom.
@@ -164,15 +170,20 @@ fun RouteMap(
     }
 
     // Camera
-    LaunchedEffect(map, fix, follow, mode) {
+    LaunchedEffect(map, fix, follow, mode, controlsTopPadding, controlsBottomPadding) {
         val m = map ?: return@LaunchedEffect
         if (mode != MapMode.FOLLOW || !follow || fix == null) return@LaunchedEffect
-        val target = LatLng(fix.lat, fix.lon)
+        // Centre you in the part of the map that isn't covered by panels.
+        val camera = CameraPosition.Builder()
+            .target(LatLng(fix.lat, fix.lon))
+            .zoom(if (hasCentered) m.cameraPosition.zoom else 16.0)
+            .padding(0.0, with(density) { controlsTopPadding.toPx() }.toDouble(), 0.0, with(density) { controlsBottomPadding.toPx() }.toDouble())
+            .build()
         if (!hasCentered) {
-            m.moveCamera(CameraUpdateFactory.newLatLngZoom(target, 16.0))
+            m.moveCamera(CameraUpdateFactory.newCameraPosition(camera))
             hasCentered = true
         } else {
-            m.animateCamera(CameraUpdateFactory.newLatLng(target), 700)
+            m.animateCamera(CameraUpdateFactory.newCameraPosition(camera), 700)
         }
     }
 
@@ -200,8 +211,8 @@ fun RouteMap(
                         .padding(top = controlsTopPadding, bottom = controlsBottomPadding),
                 )
                 Text(
-                    "OFFLINE · MAP UNAVAILABLE",
-                    style = MType.Label,
+                    "Offline, map unavailable",
+                    style = MType.Small,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(start = 16.dp, bottom = controlsBottomPadding + 8.dp)
@@ -214,15 +225,46 @@ fun RouteMap(
     }
 }
 
+/**
+ * Loads the basemap for the current theme into [map], with [onStyle] adding our own layers each
+ * time. Null while it loads. Without a connection the light map may not be on the phone while the
+ * dark one (the one downloaded areas are saved with) is, so that is tried before [onFailed].
+ */
+@Composable
+internal fun rememberThemedStyle(mapView: MapView, map: MapLibreMap?, onFailed: () -> Unit = {}, onStyle: (Style, Palette) -> Unit): Style? {
+    val context = LocalContext.current
+    var style by remember { mutableStateOf<Style?>(null) }
+    var darkInstead by remember { mutableStateOf(false) }
+    val look = if (darkInstead) MColors.Dark else MColors.palette
+    val currentLook by rememberUpdatedState(look)
+    val giveUp = { if (currentLook.dark) onFailed() else darkInstead = true }
+
+    LaunchedEffect(mapView) { mapView.addOnDidFailLoadingMapListener { giveUp() } }
+    LaunchedEffect(map, look) {
+        val m = map ?: return@LaunchedEffect
+        style = null // the old style's sources are gone as soon as a new one loads
+        m.uiSettings.setAttributionTintColor(look.muted.toArgb())
+        m.setStyle(Style.Builder().fromUri(if (look.dark) DARK_STYLE_URL else LIGHT_STYLE_URL)) { s ->
+            onStyle(s, look)
+            style = s
+        }
+        // With no connection MapLibre waits quietly instead of failing, so move on without it.
+        val network = context.getSystemService(ConnectivityManager::class.java)
+        do delay(1500) while (style == null && network?.activeNetwork != null)
+        if (style == null) giveUp()
+    }
+    return style
+}
+
 /** A MapView wired to the screen's lifecycle. Shared by every map in the app. */
 @Composable
-fun rememberMapView(): MapView {
+fun rememberMapView(loadColor: Color = MColors.Dark.bg): MapView {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val mapView = remember {
         val options = MapLibreMapOptions.createFromAttributes(context, null)
             .textureMode(true) // fades smoothly with the rest of the UI
-            .foregroundLoadColor(MColors.Dark.bg.toArgb()) // no white flash while tiles load
+            .foregroundLoadColor(loadColor.toArgb()) // no flash while tiles load
         MapView(context, options).apply { onCreate(null) }
     }
     DisposableEffect(lifecycle, mapView) {
@@ -248,18 +290,17 @@ fun rememberMapView(): MapView {
     return mapView
 }
 
-private fun addRouteLayers(style: Style) {
-    // The map is always dark, so its lines and markers use the dark palette in every theme.
-    val accent = MColors.Dark.accent.toArgb()
-    val bg = MColors.Dark.bg.toArgb()
-    val ink = MColors.Dark.text.toArgb()
+private fun addRouteLayers(style: Style, look: Palette) {
+    val accent = look.route.toArgb()
+    val bg = (if (look.dark) look.bg else look.surface).toArgb()
+    val ink = look.text.toArgb()
 
     style.addSource(GeoJsonSource(SRC_ROUTE))
     style.addSource(GeoJsonSource(SRC_START))
     style.addSource(GeoJsonSource(SRC_ME))
     style.addSource(GeoJsonSource(SRC_PLANNED))
     style.addSource(GeoJsonSource(SRC_GHOST))
-    style.addEndpointLayers()
+    style.addEndpointLayers(look)
 
     style.addLayer(
         LineLayer("planned-line", SRC_PLANNED).withProperties(
@@ -273,11 +314,9 @@ private fun addRouteLayers(style: Style) {
     )
 
     style.addLayer(
-        LineLayer("route-glow", SRC_ROUTE).withProperties(
-            PropertyFactory.lineColor(accent),
-            PropertyFactory.lineWidth(16f),
-            PropertyFactory.lineOpacity(0.16f),
-            PropertyFactory.lineBlur(6f),
+        LineLayer("route-casing", SRC_ROUTE).withProperties(
+            PropertyFactory.lineColor(bg),
+            PropertyFactory.lineWidth(9f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         )
@@ -293,7 +332,7 @@ private fun addRouteLayers(style: Style) {
     style.addLayer(
         CircleLayer("start-dot", SRC_START).withProperties(
             PropertyFactory.circleRadius(6f),
-            PropertyFactory.circleColor(bg),
+            PropertyFactory.circleColor(look.sun.toArgb()),
             PropertyFactory.circleStrokeColor(ink),
             PropertyFactory.circleStrokeWidth(3f),
         )
@@ -336,44 +375,21 @@ private fun routeFeatures(points: List<TrackPoint>): FeatureCollection {
 
 private const val SRC_ENDPOINTS = "route-endpoints"
 private const val KIND = "kind"
-private const val START_GREEN = 0xFF34D399.toInt()
-private const val FINISH_RED = 0xFFF87171.toInt()
 
-/** Start (green) and finish (red) markers; a loop or out-and-back shows one green dot with a red ring. */
-internal fun Style.addEndpointLayers() {
+/** Where a planned route starts (sun) and finishes (ember). A loop ends where it starts, so it gets one marker. */
+internal fun Style.addEndpointLayers(look: Palette) {
     addSource(GeoJsonSource(SRC_ENDPOINTS))
-    val ink = MColors.Dark.text.toArgb()
-    addLayer(
-        CircleLayer("endpoint-halo", SRC_ENDPOINTS).withProperties(
-            PropertyFactory.circleRadius(13f),
-            PropertyFactory.circleColor(
-                Expression.match(
-                    Expression.get(KIND),
-                    Expression.color(START_GREEN),
-                    Expression.stop("finish", Expression.color(FINISH_RED)),
-                    Expression.stop("both", Expression.color(FINISH_RED)),
-                )
-            ),
-            PropertyFactory.circleOpacity(0.28f),
-        )
-    )
     addLayer(
         CircleLayer("endpoint-dot", SRC_ENDPOINTS).withProperties(
             PropertyFactory.circleRadius(7.5f),
             PropertyFactory.circleColor(
                 Expression.match(
                     Expression.get(KIND),
-                    Expression.color(START_GREEN),
-                    Expression.stop("finish", Expression.color(FINISH_RED)),
+                    Expression.color(look.sun.toArgb()),
+                    Expression.stop("finish", Expression.color(look.route.toArgb())),
                 )
             ),
-            PropertyFactory.circleStrokeColor(
-                Expression.match(
-                    Expression.get(KIND),
-                    Expression.color(ink),
-                    Expression.stop("both", Expression.color(FINISH_RED)),
-                )
-            ),
+            PropertyFactory.circleStrokeColor(look.text.toArgb()),
             PropertyFactory.circleStrokeWidth(3f),
         )
     )
@@ -394,7 +410,7 @@ internal fun Style.setEndpoints(route: List<Pair<Double, Double>>?) {
         Feature.fromGeometry(Point.fromLngLat(p.second, p.first)).also { it.addStringProperty(KIND, kind) }
     src.setGeoJson(
         FeatureCollection.fromFeatures(
-            if (same) listOf(pt(a, "both")) else listOf(pt(b, "finish"), pt(a, "start"))
+            if (same) listOf(pt(a, "start")) else listOf(pt(b, "finish"), pt(a, "start"))
         )
     )
 }

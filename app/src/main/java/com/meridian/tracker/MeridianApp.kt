@@ -33,7 +33,7 @@ class MeridianApp : Application() {
         ExtrasStore.init(this)
         ExtrasStore.onChanged = {
             DataTransfer.scheduleAutoBackup(this)
-            PlanReminders.schedule(this)
+            PlanReminders.schedule(this, replace = PlanReminders.ALL)
         }
 
         HeartRateMonitor.init(this)

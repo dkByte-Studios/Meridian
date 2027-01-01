@@ -35,6 +35,8 @@ object Calories {
 
     data class Estimate(val kcal: Int, val method: Method)
 
+    fun total(records: List<ActivityRecord>, body: Body): Int = records.sumOf { estimate(it, body)?.kcal ?: 0 }
+
     fun estimate(record: ActivityRecord, body: Body, year: Int = LocalDate.now().year): Estimate? {
         val activeMs = if (record.movingMs > 0) record.movingMs else record.elapsedMs
         if (activeMs < MIN_MOVING_MS) return null

@@ -8,8 +8,10 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
@@ -19,6 +21,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,11 +33,11 @@ import com.meridian.tracker.data.Prefs
  * the theme redraws everything that uses them.
  */
 object MColors {
-    var palette by mutableStateOf(DarkPalette)
+    var palette by mutableStateOf(LightPalette)
         private set
 
     // A plain copy, so checking it doesn't count as reading the state while composing.
-    private var current: Palette = DarkPalette
+    private var current: Palette = LightPalette
 
     /** Switches the whole app to [p]. Cheap when nothing changes. */
     fun apply(p: Palette) {
@@ -56,8 +59,18 @@ object MColors {
     val OnAccent: Color get() = palette.onAccent
     val Danger: Color get() = palette.danger
     val Bar: Color get() = palette.bar
+    val Chart: Color get() = palette.chart
+    val Pine: Color get() = palette.pine
+    val OnPine: Color get() = palette.onPine
+    val OnPineMuted: Color get() = palette.onPineMuted
+    val Contour: Color get() = palette.contour
+    val Sun: Color get() = palette.sun
+    val OnSun: Color get() = palette.onSun
+    val Ember: Color get() = palette.ember
+    val EmberSoft: Color get() = palette.emberSoft
+    val Push: Color get() = palette.push
 
-    /** For things that are always dark, like the map, whatever the theme is. */
+    /** For things that are always dark, like the heatmap, whatever the theme is. */
     val Dark: Palette get() = DarkPalette
 }
 
@@ -102,18 +115,19 @@ object MType {
             fontFamily = Instrument, fontWeight = FontWeight.Bold, fontSize = 16.sp,
             lineHeight = 20.sp, letterSpacing = 0.2.sp,
         )
-        /** Small uppercase instrument labels. */
-        val label = TextStyle(
-            fontFamily = GeistMono, fontWeight = FontWeight.Normal, fontSize = 11.sp,
-            lineHeight = 14.sp, letterSpacing = 1.4.sp, color = p.muted,
-        )
         val unit = TextStyle(
             fontFamily = Instrument, fontWeight = FontWeight.Normal, fontSize = 15.sp,
             lineHeight = 20.sp, color = p.muted,
         )
-        val wordmark = TextStyle(
-            fontFamily = GeistMono, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-            letterSpacing = 4.sp, color = p.text,
+        /** Quiet sentence-case labels. */
+        val small = TextStyle(
+            fontFamily = Instrument, fontWeight = FontWeight.Normal, fontSize = 14.sp,
+            lineHeight = 19.sp, color = p.muted,
+        )
+        /** Measured numbers: distance, time, pace. */
+        val figure = TextStyle(
+            fontFamily = GeistMono, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+            lineHeight = 22.sp, letterSpacing = (-0.03).em, color = p.text,
         )
     }
 
@@ -134,9 +148,9 @@ object MType {
     val Heading: TextStyle get() = styles.heading
     val Body: TextStyle get() = styles.body
     val Button: TextStyle get() = styles.button
-    val Label: TextStyle get() = styles.label
     val Unit: TextStyle get() = styles.unit
-    val Wordmark: TextStyle get() = styles.wordmark
+    val Small: TextStyle get() = styles.small
+    val Figure: TextStyle get() = styles.figure
 }
 
 @Composable
@@ -148,10 +162,11 @@ fun MeridianTheme(content: @Composable () -> Unit) {
 
     // System bar icons and the window behind everything follow the theme.
     val view = LocalView.current
+    val lightHeader = darkHeaders == 0
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = !palette.dark
+        controller.isAppearanceLightStatusBars = !palette.dark && lightHeader
         controller.isAppearanceLightNavigationBars = !palette.dark
         window.setBackgroundDrawable(ColorDrawable(palette.bg.toArgb()))
     }
@@ -199,4 +214,16 @@ fun MeridianTheme(content: @Composable () -> Unit) {
         typography = Typography(bodyLarge = MType.Body, titleLarge = MType.Title),
         content = content,
     )
+}
+
+/** How many dark headers are on screen. Counted, because screens overlap while one fades into the next. */
+private var darkHeaders by mutableIntStateOf(0)
+
+/** Asks for light status bar icons while a dark header sits behind them. */
+@Composable
+fun LightStatusBarIcons(active: Boolean) {
+    DisposableEffect(active) {
+        if (active) darkHeaders++
+        onDispose { if (active) darkHeaders-- }
+    }
 }

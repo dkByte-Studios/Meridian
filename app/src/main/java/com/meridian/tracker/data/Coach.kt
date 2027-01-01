@@ -349,13 +349,16 @@ object Coach {
         return adjusted.coerceIn(6.0, MAX_REST_H)
     }
 
-    /** Consecutive days with an activity, ending today (or yesterday, if today has none yet). */
-    fun currentDayStreak(records: List<ActivityRecord>, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Int {
+    /**
+     * Active days in a row, ending today (or yesterday, if today has none yet). Planned [rest] days don't
+     * break it. Without them it is days on your feet with no break, which is what the advice above needs.
+     */
+    fun currentDayStreak(records: List<ActivityRecord>, today: LocalDate, zone: ZoneId = ZoneId.systemDefault(), rest: Set<LocalDate> = emptySet()): Int {
         val days = records.map { Stats.localDate(it.startTimeMs, zone) }.toSet()
         var d = if (today in days) today else today.minusDays(1)
         var n = 0
-        while (d in days) {
-            n++
+        while (d in days || d in rest) {
+            if (d in days) n++
             d = d.minusDays(1)
         }
         return n
