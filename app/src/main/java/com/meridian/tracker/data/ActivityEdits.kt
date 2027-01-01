@@ -21,13 +21,14 @@ object ActivityEdits {
     /** Attaches a stored photo/video. If it doesn't fit (limit reached, activity gone), the file is removed. */
     suspend fun addMedia(id: String, item: MediaItem): Boolean {
         var added = false
-        edit(id) { r ->
+        val saved = edit(id) { r ->
             if (r.media.size >= ActivityMedia.MAX_PER_ACTIVITY || r.media.any { it.id == item.id }) r
             else {
                 added = true
                 r.copy(media = r.media + item)
             }
         }
+        if (saved == null) added = false // the activity is gone, or couldn't be written
         if (!added) withContext(Dispatchers.IO) { ActivityMedia.delete(id, item) }
         return added
     }

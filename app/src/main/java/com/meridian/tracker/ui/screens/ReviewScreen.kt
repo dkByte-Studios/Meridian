@@ -1,5 +1,6 @@
 package com.meridian.tracker.ui.screens
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -9,17 +10,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import android.app.Activity
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import com.meridian.tracker.share.ShareActions
-import com.meridian.tracker.share.ShareRenderer
-import com.meridian.tracker.share.InstagramResult
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -29,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,49 +31,72 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meridian.tracker.data.ActivityStore
+import com.meridian.tracker.data.ExtrasStore
 import com.meridian.tracker.data.Period
 import com.meridian.tracker.data.Review
 import com.meridian.tracker.data.Stats
+import com.meridian.tracker.share.InstagramResult
+import com.meridian.tracker.share.ShareActions
+import com.meridian.tracker.share.ShareRenderer
+import com.meridian.tracker.tracking.Sport
 import com.meridian.tracker.ui.Format
-import com.meridian.tracker.ui.components.CircleIconButton
+import com.meridian.tracker.ui.components.HorizontalHairline
 import com.meridian.tracker.ui.components.MIcons
 import com.meridian.tracker.ui.components.PeriodBars
 import com.meridian.tracker.ui.components.PillButton
 import com.meridian.tracker.ui.components.RouteCanvas
 import com.meridian.tracker.ui.components.StatCell
 import com.meridian.tracker.ui.components.VerticalHairline
+import com.meridian.tracker.ui.components.storyHills
+import com.meridian.tracker.ui.components.tightDot
 import com.meridian.tracker.ui.display
 import com.meridian.tracker.ui.shortDateLabel
+import com.meridian.tracker.ui.theme.LightStatusBarIcons
 import com.meridian.tracker.ui.theme.MColors
 import com.meridian.tracker.ui.theme.MType
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.TextStyle as JTextStyle
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Month / Year in Review: a story you tap or swipe through.
@@ -88,17 +106,20 @@ import kotlin.math.roundToInt
 fun ReviewScreen(period: Period, start: LocalDate, onClose: () -> Unit, onOpenActivity: (String) -> Unit) {
     val all by ActivityStore.activities.collectAsStateWithLifecycle()
     val review by produceState<Review?>(initialValue = null, all, period, start) {
-        value = withContext(Dispatchers.Default) { Stats.review(all, period, start) }
+        value = withContext(Dispatchers.Default) { Stats.review(all, period, start, rest = ExtrasStore.restDays.value) }
     }
     BackHandler(onBack = onClose)
 
-    Box(Modifier.fillMaxSize().background(MColors.Bg)) {
+    LightStatusBarIcons(true)
+
+    Box(Modifier.fillMaxSize().background(MColors.Pine)) {
         val r = review
         if (r != null) Story(r, onClose, onOpenActivity)
     }
 }
 
-private class StoryPage(val yellow: Boolean, val content: @Composable ColumnScope.(active: Boolean) -> Unit)
+/** One page. [trail] draws the trail up the hill behind it, for pages with room at the bottom. */
+private class StoryPage(val trail: Boolean, val content: @Composable ColumnScope.(active: Boolean) -> Unit)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -106,76 +127,75 @@ private fun Story(review: Review, onClose: () -> Unit, onOpenActivity: (String) 
     val pages = remember(review) { buildPages(review, onClose, onOpenActivity) }
     val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
+    fun goTo(page: Int) {
+        if (page in pages.indices) scope.launch { pager.animateScrollToPage(page) }
+    }
 
-    Box(Modifier.fillMaxSize()) {
+    // The hills stay put while the pages slide over them.
+    Box(Modifier.fillMaxSize().storyHills(trail = pages[pager.currentPage.coerceIn(pages.indices)].trail)) {
         HorizontalPager(
             state = pager,
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(pages.size) {
-                    detectTapGestures(onTap = { pos ->
-                        val target = if (pos.x < size.width * 0.3f) pager.currentPage - 1 else pager.currentPage + 1
-                        if (target in pages.indices) scope.launch { pager.animateScrollToPage(target) }
-                    })
+                    detectTapGestures(onTap = { pos -> goTo(if (pos.x < size.width * 0.3f) pager.currentPage - 1 else pager.currentPage + 1) })
                 },
         ) { index ->
-            val page = pages[index]
-            val active = pager.settledPage == index
-            Box(
+            Column(
                 Modifier
                     .fillMaxSize()
-                    .background(if (page.yellow) MColors.Accent else MColors.Bg),
-            ) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(start = 28.dp, end = 28.dp, top = 84.dp, bottom = 40.dp),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    page.content(this, active)
-                }
-            }
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(top = 84.dp, bottom = if (pages.size > 1) 56.dp else 0.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+            ) { pages[index].content(this, pager.settledPage == index) }
         }
 
-        // Story chrome: progress segments + close
-        val onYellow = pages.getOrNull(pager.currentPage)?.yellow == true
-        val chrome = if (onYellow) MColors.OnAccent else MColors.Text
         Column(
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier.fillMaxWidth().semantics { contentDescription = "Page ${pager.currentPage + 1} of ${pages.size}" },
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 pages.indices.forEach { i ->
                     val fill by animateFloatAsState(if (i <= pager.currentPage) 1f else 0f, tween(300), label = "seg")
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .height(3.dp)
-                            .clip(CircleShape)
-                            .background(chrome.copy(alpha = 0.25f))
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(fill)
-                                .background(chrome)
-                        )
+                    Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(MColors.OnPine.copy(alpha = 0.35f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(fill).background(MColors.OnPine))
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    reviewTitle(review).uppercase(),
-                    style = MType.Wordmark.copy(color = chrome, fontSize = MType.Wordmark.fontSize * 0.9f),
-                    modifier = Modifier.weight(1f),
-                )
-                CircleIconButton(MIcons.Close, "Close review", onClick = onClose, size = 40.dp)
+                Text(reviewTitle(review), style = MType.Heading.copy(color = MColors.OnPine), modifier = Modifier.weight(1f).padding(start = 8.dp))
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .clickable(role = Role.Button, onClick = onClose)
+                        .semantics { contentDescription = "Close review" },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(MIcons.Close, contentDescription = null, tint = MColors.OnPine, modifier = Modifier.size(20.dp)) }
             }
+        }
+
+        if (pager.currentPage < pages.lastIndex) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 6.dp)
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { goTo(pager.currentPage + 1) }
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("Tap for the next page", style = MType.Body.copy(color = MColors.OnPineMuted)) }
         }
     }
 }
@@ -192,207 +212,143 @@ private fun buildPages(r: Review, onClose: () -> Unit, onOpenActivity: (String) 
 
     if (r.isEmpty) {
         return listOf(
-            StoryPage(yellow = true) {
-                Eyebrow("MERIDIAN", onYellow = true)
-                Spacer(Modifier.height(16.dp))
-                Display(name, onYellow = true, big = !isYear)
-                Spacer(Modifier.height(16.dp))
-                BodyText("No activities this $periodWord yet. Your story starts with the next one.", onYellow = true)
-                Spacer(Modifier.height(32.dp))
-                DoneButton(onClose, onYellow = true)
+            StoryPage(trail = true) {
+                Big(name)
+                Say("No activities this $periodWord yet.")
+                More("Your story starts with the next one.")
+                Spacer(Modifier.height(28.dp))
+                Row { OnPineButton("Done", main = true, onClick = onClose) }
             },
         )
     }
 
     val pages = mutableListOf<StoryPage>()
 
-    // 1. Intro
-    pages += StoryPage(yellow = true) { active ->
-        Eyebrow("MERIDIAN", onYellow = true)
-        Spacer(Modifier.height(18.dp))
-        Rise(active) { Display(name, onYellow = true, big = isYear) }
-        Spacer(Modifier.height(14.dp))
-        BodyText("Your $periodWord in motion.", onYellow = true)
-        Spacer(Modifier.height(48.dp))
-        Eyebrow("TAP TO CONTINUE", onYellow = true, faint = true)
+    pages += StoryPage(trail = true) { active ->
+        Rise(active) { Big(name) }
+        Say("Your $periodWord in motion.")
+        More("${count(s.count, "activity", "activities")} on ${count(s.activeDays, "day", "days")}.")
     }
 
-    // 2. Distance
-    pages += StoryPage(yellow = false) { active ->
-        Eyebrow("YOU COVERED")
-        Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            CountUp(s.distanceM / Format.unitMeters, active, MType.Hero.copy(fontSize = MType.Hero.fontSize * 1.3f, lineHeight = MType.Hero.lineHeight * 1.3f)) {
-                String.format(Locale.US, "%.1f", it)
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(Format.distUnit, style = MType.Unit.copy(fontSize = MType.Unit.fontSize * 1.6f), modifier = Modifier.padding(bottom = 18.dp))
-        }
-        Spacer(Modifier.height(20.dp))
-        if (r.marathons >= 0.1) {
-            BodyText("That's ${oneDecimal(r.marathons)} marathon${if (r.marathons >= 1.05 || r.marathons < 0.95) "s" else ""}.", strong = true)
-        }
+    pages += StoryPage(trail = true) { active ->
+        Lead("You covered")
+        CountUp(s.distanceM / Format.unitMeters, active, Format.distUnit) { String.format(Locale.US, if (it >= 1000) "%,.0f" else "%.1f", it) }
+        val days = "on ${count(s.activeDays, "active day", "active days")}"
+        Say(
+            if (r.marathons >= 0.1) "That's ${oneDecimal(r.marathons)} marathon${if (r.marathons >= 1.05 || r.marathons < 0.95) "s" else ""}, $days."
+            else "${days.replaceFirstChar { it.uppercase() }}."
+        )
         s.change?.let { c ->
             val pct = (abs(c) * 100).roundToInt()
             val prev = if (isYear) "${r.start.year - 1}" else r.start.minusMonths(1).month.getDisplayName(JTextStyle.FULL, Locale.getDefault())
-            Spacer(Modifier.height(8.dp))
-            BodyText(if (c >= 0) "$pct% further than $prev." else "$pct% less than $prev. Rest counts too.")
+            More(if (c >= 0) "$pct% further than $prev." else "$pct% less than $prev. Rest counts too.")
         }
     }
 
-    // 3. Time
-    pages += StoryPage(yellow = false) { active ->
-        Eyebrow("IN MOTION FOR")
-        Spacer(Modifier.height(12.dp))
-        CountUp(s.movingMs / 3_600_000.0, active, MType.Hero.copy(fontSize = MType.Hero.fontSize * 1.05f)) { hours ->
-            val totalMin = (hours * 60).roundToInt()
-            "${totalMin / 60}h ${String.format(Locale.US, "%02d", totalMin % 60)}m"
+    pages += StoryPage(trail = true) { active ->
+        Lead("You kept moving for")
+        CountUp(s.movingMs / 60_000.0, active, null, MType.Hero) { min ->
+            val m = min.roundToInt()
+            if (m < 60) "$m min" else "${m / 60} h ${m % 60} min"
         }
-        Spacer(Modifier.height(20.dp))
-        BodyText(
-            "Across ${s.count} ${if (s.count == 1) "activity" else "activities"} on ${s.activeDays} ${if (s.activeDays == 1) "day" else "days"}.",
-            strong = true,
-        )
-        if (r.longestDayStreak >= 2) {
-            Spacer(Modifier.height(8.dp))
-            BodyText("Your longest streak was ${r.longestDayStreak} days in a row.")
-        }
+        Say("Across ${count(s.count, "activity", "activities")} on ${count(s.activeDays, "day", "days")}.")
+        if (r.longestDayStreak >= 2) More("Your longest streak was ${r.longestDayStreak} days.")
     }
 
-    // 4. Rhythm
     r.peakBucket?.let { peak ->
-        pages += StoryPage(yellow = false) {
-            Eyebrow(if (isYear) "YOUR BIGGEST MONTH" else "YOUR BIGGEST DAY")
-            Spacer(Modifier.height(12.dp))
-            Display(peak.fullLabel, big = false)
-            Spacer(Modifier.height(8.dp))
-            BodyText("${Format.km(peak.distanceM)} ${Format.distUnit} across ${peak.count} ${if (peak.count == 1) "activity" else "activities"}.", strong = true)
-            Spacer(Modifier.height(36.dp))
-            val peakIndex = s.buckets.indexOf(peak)
-            PeriodBars(
-                values = s.buckets.map { it.distanceM },
-                labels = s.buckets.map { it.label },
-                selected = null,
-                onSelect = {},
-                highlight = peakIndex,
-                labelEvery = if (isYear) 1 else 5,
-                height = 180.dp,
-            )
+        pages += StoryPage(trail = false) {
+            Lead(if (isYear) "Your biggest month" else "Your biggest day")
+            Big(peak.fullLabel, 44f)
+            More("${Format.km(peak.distanceM)} ${Format.distUnit} across ${count(peak.count, "activity", "activities")}.")
+            Spacer(Modifier.height(24.dp))
+            Panel {
+                PeriodBars(
+                    values = s.buckets.map { it.distanceM },
+                    labels = s.buckets.map { it.label },
+                    selected = null,
+                    onSelect = {},
+                    highlight = s.buckets.indexOf(peak),
+                    labelEvery = if (isYear) 1 else 5,
+                    height = 180.dp,
+                )
+            }
         }
     }
 
-    // 5. Climb
     if (s.elevationM >= 10) {
-        pages += StoryPage(yellow = true) { active ->
-            Eyebrow("YOU CLIMBED", onYellow = true)
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                CountUp(s.elevationM, active, MType.Hero.copy(color = MColors.OnAccent, fontSize = MType.Hero.fontSize * 1.2f, lineHeight = MType.Hero.lineHeight * 1.2f)) {
-                    String.format(Locale.US, "%,d", it.roundToInt())
-                }
-                Spacer(Modifier.width(8.dp))
-                Text("m", style = MType.Unit.copy(color = MColors.OnAccent, fontSize = MType.Unit.fontSize * 1.6f), modifier = Modifier.padding(bottom = 18.dp))
-            }
-            Spacer(Modifier.height(20.dp))
-            BodyText(
-                if (r.everests >= 1) "That's ${oneDecimal(r.everests)}× the height of Mount Everest."
+        pages += StoryPage(trail = true) { active ->
+            Lead("You climbed")
+            CountUp(s.elevationM, active, "m") { String.format(Locale.US, "%,d", it.roundToInt()) }
+            Say(
+                if (r.everests >= 1) "That's ${oneDecimal(r.everests)} times the height of Mount Everest."
                 else "That's ${(r.everests * 100).roundToInt().coerceAtLeast(1)}% of the way up Mount Everest.",
-                onYellow = true,
-                strong = true,
             )
         }
     }
 
-    // 6. Longest activity
     r.longest?.let { longest ->
-        pages += StoryPage(yellow = false) {
-            Eyebrow("YOUR LONGEST ACTIVITY")
-            Spacer(Modifier.height(16.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(240.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MColors.Surface)
-                    .border(1.dp, MColors.Hairline, RoundedCornerShape(24.dp))
-            ) {
-                RouteCanvas(longest.points, Modifier.fillMaxSize(), strokeWidth = 4.dp)
-            }
-            Spacer(Modifier.height(18.dp))
-            Text(longest.title, style = MType.Title)
-            Spacer(Modifier.height(6.dp))
-            BodyText("${Format.km(longest.distanceM)} ${Format.distUnit}  ·  ${Format.duration(longest.movingMs)}  ·  ${shortDateLabel(longest.startTimeMs)}")
+        pages += StoryPage(trail = false) {
+            Lead("Your longest activity")
+            Say(longest.title)
+            More("${Format.km(longest.distanceM)} ${Format.distUnit} in ${Format.duration(longest.movingMs)}, ${shortDateLabel(longest.startTimeMs)}.")
             Spacer(Modifier.height(20.dp))
-            PillButton("View activity", onClick = { onOpenActivity(longest.id) }, filled = false, height = 48.dp)
-        }
-    }
-
-    // 7. Habits
-    pages += StoryPage(yellow = false) {
-        r.partOfDay?.let { part ->
-            Eyebrow("YOUR RHYTHM")
-            Spacer(Modifier.height(12.dp))
-            Display(
-                when (part) {
-                    "morning" -> "Early riser."
-                    "afternoon" -> "Afternoon mover."
-                    "evening" -> "Evening regular."
-                    else -> "Night owl."
-                },
-                big = false,
-            )
-            Spacer(Modifier.height(10.dp))
-            BodyText("${(r.partOfDayShare * 100).roundToInt()}% of your activities started in the $part.", strong = true)
-            Spacer(Modifier.height(36.dp))
-        }
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            r.favoriteSport?.let {
-                StatCell("Favourite", it.label, "${(r.favoriteSportShare * 100).roundToInt()}%", Modifier.weight(1f), big = true)
-            }
-            VerticalHairline(Modifier.padding(horizontal = 14.dp))
-            r.favoriteWeekday?.let {
-                StatCell("Go-to day", it.getDisplayName(JTextStyle.FULL, Locale.getDefault()), null, Modifier.weight(1f), big = true)
-            }
-        }
-    }
-
-    // 8. Personal bests
-    pages += StoryPage(yellow = false) { active ->
-        Eyebrow("PERSONAL BESTS SET")
-        Spacer(Modifier.height(12.dp))
-        CountUp(r.bestsSet.size.toDouble(), active, MType.Hero.copy(fontSize = MType.Hero.fontSize * 1.2f)) { "${it.roundToInt()}" }
-        Spacer(Modifier.height(18.dp))
-        if (r.bestsSet.isEmpty()) {
-            BodyText("No new bests this $periodWord. The next one is closer than you think.")
-        } else {
-            r.bestsSet.take(5).forEach { best ->
-                val (value, unit) = best.display()
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(MIcons.Trophy, contentDescription = null, tint = MColors.Accent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text(best.spec.title, style = MType.Body.copy(color = MColors.Text), modifier = Modifier.weight(1f))
-                    Text(value + (unit?.let { " $it" } ?: ""), style = MType.Number)
+            if (longest.points.size >= 2) {
+                Box(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(28.dp)).background(MColors.Surface)) {
+                    RouteCanvas(longest.points, Modifier.fillMaxSize(), strokeWidth = 5.dp, showGrid = false, color = MColors.palette.route)
                 }
+                Spacer(Modifier.height(18.dp))
             }
-            if (r.bestsSet.size > 5) BodyText("+ ${r.bestsSet.size - 5} more")
+            Row { OnPineButton("View activity") { onOpenActivity(longest.id) } }
         }
     }
 
-    // 9. Summary card
-    pages += StoryPage(yellow = false) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .background(MColors.Surface)
-                .border(1.5.dp, MColors.Accent, RoundedCornerShape(28.dp))
-                .padding(24.dp)
-        ) {
+    pages += StoryPage(trail = true) {
+        r.partOfDay?.let { part ->
+            Lead("Your rhythm")
+            Big(
+                when (part) {
+                    "morning" -> "Early riser"
+                    "afternoon" -> "Afternoon mover"
+                    "evening" -> "Evening regular"
+                    else -> "Night owl"
+                },
+                48f,
+            )
+            Say("${(r.partOfDayShare * 100).roundToInt()}% of your activities started ${if (part == "night") "at night" else "in the $part"}.")
+        }
+        val sport = r.favoriteSport?.let { "${it.label} was your favourite, ${(r.favoriteSportShare * 100).roundToInt()}% of the time." }
+        val day = r.favoriteWeekday?.let { "You went out most on ${it.getDisplayName(JTextStyle.FULL, Locale.getDefault())}s." }
+        listOfNotNull(sport, day).forEach { More(it) }
+    }
+
+    pages += StoryPage(trail = r.bestsSet.isEmpty()) { active ->
+        Lead("Personal bests set")
+        CountUp(r.bestsSet.size.toDouble(), active, null) { "${it.roundToInt()}" }
+        if (r.bestsSet.isEmpty()) {
+            Say("No new bests this $periodWord.")
+            More("The next one is closer than you think.")
+        } else Panel {
             Column {
-                Eyebrow("MERIDIAN · ${reviewTitle(r).uppercase()}", accent = true)
-                Spacer(Modifier.height(10.dp))
-                Display(name, big = false)
-                Spacer(Modifier.height(24.dp))
+                r.bestsSet.take(5).forEachIndexed { i, best ->
+                    val (value, unit) = best.display()
+                    if (i > 0) HorizontalHairline()
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${best.spec.title}${if (best.sport == Sport.RUN || best.spec.title.contains(best.sport.label, ignoreCase = true)) "" else ", ${best.sport.label.lowercase()}"}", style = MType.Heading.copy(fontSize = 16.5.sp), modifier = Modifier.weight(1f))
+                        Text(value, style = MType.Figure)
+                        if (unit != null) Text(" $unit", style = MType.Unit)
+                    }
+                }
+                if (r.bestsSet.size > 5) Text("And ${r.bestsSet.size - 5} more", style = MType.Small, modifier = Modifier.padding(vertical = 8.dp))
+            }
+        }
+    }
+
+    pages += StoryPage(trail = false) {
+        Lead("That was")
+        Big(name, if (isYear) 84f else 56f)
+        Spacer(Modifier.height(18.dp))
+        Panel {
+            Column {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     StatCell("Distance", Format.km(s.distanceM), Format.distUnit, Modifier.weight(1f), big = true)
                     VerticalHairline(Modifier.padding(horizontal = 12.dp))
@@ -406,91 +362,91 @@ private fun buildPages(r: Review, onClose: () -> Unit, onOpenActivity: (String) 
                 }
             }
         }
-        Spacer(Modifier.height(28.dp))
-        BodyText("See you out there.", strong = true)
         Spacer(Modifier.height(20.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ShareReviewButton(r)
-            DoneButton(onClose, outlined = true)
+        Say("See you out there.")
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ShareReviewButton(r, Modifier.weight(1f))
+            OnPineButton("Done", onClick = onClose)
         }
     }
 
     return pages
 }
 
+private fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
+
 // =================================================================================================
 // Building blocks
 // =================================================================================================
 
 @Composable
-private fun Eyebrow(text: String, onYellow: Boolean = false, faint: Boolean = false, accent: Boolean = false) {
-    val color = when {
-        onYellow -> MColors.OnAccent.copy(alpha = if (faint) 0.55f else 0.8f)
-        accent -> MColors.Accent
-        else -> MColors.Accent
+private fun Lead(text: String) {
+    Text(text, style = MType.Body.copy(color = MColors.OnPineMuted, fontSize = 18.sp, lineHeight = 24.sp))
+}
+
+/** A name or a word in the big display size, smaller when it's long. */
+@Composable
+private fun Big(text: String, size: Float = 84f) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        val style = MType.Hero.copy(color = MColors.Sun)
+        val wide = rememberTextMeasurer().measure(text, fixed(style, size), softWrap = false).size.width
+        val fit = size * minOf(1f, constraints.maxWidth / wide.coerceAtLeast(1).toFloat() * 0.98f)
+        Text(text, style = fixed(style, fit.coerceAtLeast(34f)))
     }
-    Text(text, style = MType.Label.copy(color = color, fontSize = MType.Label.fontSize * 1.1f))
+}
+
+/** Display type is set in dp: it already fills the width, so the phone's text size can't push it off the page. */
+@Composable
+private fun fixed(style: TextStyle, size: Float): TextStyle = with(LocalDensity.current) {
+    style.copy(fontSize = size.dp.toSp(), lineHeight = (size * 1.06f).dp.toSp(), letterSpacing = (-0.045).em)
 }
 
 @Composable
-private fun Display(text: String, onYellow: Boolean = false, big: Boolean = true) {
-    val base = MType.Hero.copy(color = if (onYellow) MColors.OnAccent else MColors.Text)
-    val scale = if (big) 1.45f else 0.68f
-    Text(text, style = base.copy(fontSize = base.fontSize * scale, lineHeight = base.lineHeight * scale * 1.02f))
+private fun Say(text: String) {
+    Text(
+        text,
+        style = MType.Title.copy(color = MColors.OnPine, lineBreak = LineBreak.Heading),
+        modifier = Modifier.padding(top = 6.dp),
+    )
 }
 
 @Composable
-private fun BodyText(text: String, onYellow: Boolean = false, strong: Boolean = false) {
-    val color = when {
-        onYellow -> MColors.OnAccent.copy(alpha = if (strong) 1f else 0.75f)
-        strong -> MColors.Text
-        else -> MColors.Muted
-    }
-    Text(text, style = MType.Body.copy(color = color, fontSize = MType.Body.fontSize * 1.2f, lineHeight = MType.Body.lineHeight * 1.2f))
+private fun More(text: String) {
+    Text(text, style = MType.Body.copy(color = MColors.OnPineMuted, fontSize = 18.sp, lineHeight = 25.sp), modifier = Modifier.padding(top = 12.dp))
 }
 
 @Composable
-private fun DoneButton(onClose: () -> Unit, onYellow: Boolean = false, outlined: Boolean = false) {
+private fun Panel(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(28.dp)).background(MColors.Surface).padding(horizontal = 18.dp, vertical = 16.dp)) { content() }
+}
+
+@Composable
+private fun OnPineButton(label: String, main: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier
-            .height(56.dp)
+            .heightIn(min = 56.dp)
             .clip(CircleShape)
-            .then(
-                when {
-                    outlined -> Modifier.border(1.dp, MColors.Stroke, CircleShape).background(MColors.Surface2)
-                    onYellow -> Modifier.background(MColors.OnAccent)
-                    else -> Modifier.background(MColors.Accent)
-                }
-            )
-            .clickable(role = Role.Button, onClick = onClose)
-            .padding(horizontal = 32.dp),
+            .then(if (main) Modifier.background(MColors.Sun) else Modifier.border(1.5.dp, MColors.OnPineMuted, CircleShape))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 28.dp),
         contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            "Done",
-            style = MType.Button.copy(
-                color = when {
-                    outlined -> MColors.Text
-                    onYellow -> MColors.Accent
-                    else -> MColors.OnAccent
-                }
-            ),
-        )
-    }
+    ) { Text(label, style = MType.Button.copy(color = if (main) MColors.OnSun else MColors.OnPine)) }
 }
 
 /** Renders the review as a story-sized image and hands it to Instagram (or any app). */
 @Composable
-private fun ShareReviewButton(review: Review) {
+private fun ShareReviewButton(review: Review, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    Row(
-        Modifier
-            .height(56.dp)
-            .clip(CircleShape)
-            .background(MColors.Accent)
-            .clickable(role = Role.Button, enabled = !busy) {
+    PillButton(
+        "Share to Story",
+        icon = MIcons.Share,
+        height = 56.dp,
+        modifier = modifier,
+        onClick = {
+            if (!busy) {
                 busy = true
                 scope.launch {
                     val bmp = withContext(Dispatchers.Default) { ShareRenderer.renderReview(context, review) }
@@ -501,13 +457,8 @@ private fun ShareReviewButton(review: Review) {
                     busy = false
                 }
             }
-            .padding(horizontal = 24.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(MIcons.Share, contentDescription = null, tint = MColors.OnAccent, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(10.dp))
-        Text("Share to Story", style = MType.Button.copy(color = MColors.OnAccent))
-    }
+        },
+    )
 }
 
 /** Fades and lifts its content in when the page becomes active. */
@@ -524,9 +475,9 @@ private fun Rise(active: Boolean, content: @Composable () -> Unit) {
     ) { content() }
 }
 
-/** A number that counts up from zero when its page lands. */
+/** A number that counts up from zero when its page lands, as large as the page allows. */
 @Composable
-private fun CountUp(target: Double, active: Boolean, style: TextStyle, format: (Double) -> String) {
+private fun CountUp(target: Double, active: Boolean, unit: String?, face: TextStyle = MType.Figure, format: (Double) -> String) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(active, target) {
         if (active) {
@@ -534,7 +485,16 @@ private fun CountUp(target: Double, active: Boolean, style: TextStyle, format: (
             progress.animateTo(1f, tween(1400, easing = FastOutSlowInEasing))
         }
     }
-    Text(format(target * progress.value), style = style)
+    val final = format(target)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 10.dp).clearAndSetSemantics { contentDescription = "$final ${unit.orEmpty()}" }) {
+        // Sized for the finished number, so it doesn't change size while counting.
+        val room = maxWidth.value - if (unit != null) 30f * unit.length else 0f
+        val size = minOf(112f, room / (final.length * 0.54f))
+        Row {
+            Text(tightDot(format(target * progress.value)), style = fixed(face.copy(color = MColors.Sun), size), maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
+            if (unit != null) Text(" $unit", style = fixed(MType.Unit.copy(color = MColors.OnPine), 30f), modifier = Modifier.alignByBaseline())
+        }
+    }
 }
 
 private fun oneDecimal(v: Double) = String.format(Locale.US, "%.1f", v)

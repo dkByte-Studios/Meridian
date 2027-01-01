@@ -3,6 +3,7 @@ package com.meridian.tracker.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
+import com.meridian.tracker.tracking.VoiceMode
 import com.meridian.tracker.ui.Format
 import com.meridian.tracker.ui.theme.MColors
 import com.meridian.tracker.ui.theme.ThemeMode
@@ -31,6 +32,10 @@ object Prefs {
     private val _countdown = MutableStateFlow(true)
     val countdown: StateFlow<Boolean> = _countdown.asStateFlow()
 
+    private val _voice = MutableStateFlow(VoiceMode.HEADPHONES)
+    /** When to speak during a recording. Headphones only by default, so it never talks out loud by surprise. */
+    val voice: StateFlow<VoiceMode> = _voice.asStateFlow()
+
     private val _autoBackupUri = MutableStateFlow<String?>(null)
     /** A backup file the user picked (can be in Google Drive). Rewritten after every change. */
     val autoBackupUri: StateFlow<String?> = _autoBackupUri.asStateFlow()
@@ -47,8 +52,8 @@ object Prefs {
     /** Look up the weather for each activity (sends an approximate location to Open-Meteo). */
     val weatherTag: StateFlow<Boolean> = _weatherTag.asStateFlow()
 
-    private val _themeMode = MutableStateFlow(ThemeMode.DARK)
-    /** Light, dark, or follow the phone. Dark is the original look, so it stays the default. */
+    private val _themeMode = MutableStateFlow(ThemeMode.LIGHT)
+    /** Light, dark, or follow the phone. Light is the default. */
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
     private val _zones = MutableStateFlow<List<PrivacyZone>>(emptyList())
@@ -88,11 +93,12 @@ object Prefs {
         _highAccuracy.value = sp.getBoolean("highAccuracy", true)
         _keepScreenOn.value = sp.getBoolean("keepScreenOn", false)
         _countdown.value = sp.getBoolean("countdown", true)
+        _voice.value = sp.getString("voice", null)?.let { n -> runCatching { VoiceMode.valueOf(n) }.getOrNull() } ?: VoiceMode.HEADPHONES
         _autoBackupUri.value = sp.getString("autoBackupUri", null)
         _backupVideos.value = sp.getBoolean("backupVideos", false)
         _lastBackupMs.value = sp.getLong("lastBackupMs", 0L)
         _weatherTag.value = sp.getBoolean("weatherTag", true)
-        _themeMode.value = sp.getString("themeMode", null)?.let { n -> runCatching { ThemeMode.valueOf(n) }.getOrNull() } ?: ThemeMode.DARK
+        _themeMode.value = sp.getString("themeMode", null)?.let { n -> runCatching { ThemeMode.valueOf(n) }.getOrNull() } ?: ThemeMode.LIGHT
         // Colours are right from the very first frame, before any screen is composed.
         val systemDark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         MColors.apply(_themeMode.value.resolve(systemDark))
@@ -166,6 +172,11 @@ object Prefs {
     fun setCountdown(v: Boolean) {
         _countdown.value = v
         sp.edit().putBoolean("countdown", v).apply()
+    }
+
+    fun setVoice(v: VoiceMode) {
+        _voice.value = v
+        sp.edit().putString("voice", v.name).apply()
     }
 
     fun setAutoBackupUri(uri: String?) {

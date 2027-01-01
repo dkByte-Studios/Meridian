@@ -31,15 +31,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.meridian.tracker.data.ActivityDetails
 import com.meridian.tracker.data.ActivityEdits
 import com.meridian.tracker.data.ActivityRecord
@@ -63,7 +63,7 @@ class DetailsFlush {
 /** Survives leaving the screen, so a note typed just before going back still gets saved. */
 private val detailsScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-/** "How it went": how you felt, how hard it was, and a note. Works on a new draft and on saved activities. */
+/** "How did you feel?" and a note. Works on a new draft and on saved activities. */
 @Composable
 fun DetailsSection(
     record: ActivityRecord,
@@ -99,7 +99,7 @@ fun DetailsSection(
     }
 
     Column(modifier) {
-        LabelText("HOW IT WENT")
+        Text("How did you feel?", style = MType.Heading.copy(fontSize = 17.sp))
         Spacer(Modifier.height(12.dp))
 
         // How you felt
@@ -117,31 +117,6 @@ fun DetailsSection(
 
         Spacer(Modifier.height(18.dp))
 
-        // How hard it was
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            LabelText("EFFORT", modifier = Modifier.weight(1f))
-            LabelText(
-                record.perceivedEffort?.let { "$it · ${ActivityDetails.effortWord(it).uppercase()}" } ?: "TAP TO RATE",
-                color = if (record.perceivedEffort != null) MColors.Accent else MColors.Faint,
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            (1..10).forEach { n ->
-                Choice(
-                    label = "$n",
-                    selected = (record.perceivedEffort ?: 0) >= n,
-                    modifier = Modifier.weight(1f),
-                    compact = true,
-                    description = "Effort $n of 10",
-                ) {
-                    scope.launch { ActivityEdits.setEffort(record.id, if (record.perceivedEffort == n) null else n) }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(18.dp))
-
         // Notes
         val shape = RoundedCornerShape(22.dp)
         Box(
@@ -149,7 +124,7 @@ fun DetailsSection(
                 .fillMaxWidth()
                 .clip(shape)
                 .background(MColors.Surface)
-                .border(1.dp, MColors.Hairline, shape)
+                .border(1.dp, MColors.Stroke, shape)
                 .padding(horizontal = 18.dp, vertical = 14.dp)
         ) {
             if (note.isEmpty()) {
@@ -171,14 +146,9 @@ fun DetailsSection(
         }
         if (note.length > ActivityDetails.MAX_NOTE - 80) {
             Spacer(Modifier.height(6.dp))
-            LabelText("${note.length} / ${ActivityDetails.MAX_NOTE}", color = MColors.Faint)
+            Text("${note.length} of ${ActivityDetails.MAX_NOTE}", style = MType.Small)
         }
     }
-}
-
-@Composable
-private fun LabelText(text: String, modifier: Modifier = Modifier, color: Color = MColors.Muted) {
-    Text(text, style = MType.Label.copy(color = color), modifier = modifier)
 }
 
 @Composable
@@ -186,25 +156,25 @@ private fun Choice(
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
-    compact: Boolean = false,
-    description: String? = null,
     onClick: () -> Unit,
 ) {
-    val bg by animateColorAsState(if (selected) MColors.Accent else MColors.Surface, label = "choiceBg")
-    val fg by animateColorAsState(if (selected) MColors.OnAccent else MColors.Text, label = "choiceFg")
+    val bg by animateColorAsState(if (selected) MColors.Pine else MColors.Surface2, label = "choiceBg")
+    val fg by animateColorAsState(if (selected) MColors.OnPine else MColors.Text, label = "choiceFg")
+    // Five words share one line, so very large text settings stop growing here before "Hurting" is cut off.
+    val scale = LocalDensity.current.fontScale
+    val fit = scale.coerceAtMost(1.2f) / scale
     Box(
         modifier
-            .height(if (compact) 40.dp else 44.dp)
-            .clip(if (compact) RoundedCornerShape(10.dp) else CircleShape)
+            .height(48.dp)
+            .clip(CircleShape)
             .background(bg)
-            .border(1.dp, if (selected) MColors.Accent else MColors.Stroke, if (compact) RoundedCornerShape(10.dp) else CircleShape)
-            .semantics { this.selected = selected; if (description != null) contentDescription = description }
+            .semantics { this.selected = selected }
             .clickable(role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            style = MType.Button.copy(color = fg, fontSize = MType.Button.fontSize * (if (compact) 0.85f else 0.8f)),
+            style = MType.Button.copy(color = fg, fontSize = MType.Button.fontSize * 0.8f * fit),
             maxLines = 1,
         )
     }

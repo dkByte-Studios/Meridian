@@ -1,13 +1,17 @@
 package com.meridian.tracker
 
 import com.meridian.tracker.data.ActivityRecord
+import com.meridian.tracker.data.Badges
 import com.meridian.tracker.data.BestKind
+import com.meridian.tracker.data.Coach
 import com.meridian.tracker.data.Period
 import com.meridian.tracker.data.Stats
 import com.meridian.tracker.data.TileMath
 import com.meridian.tracker.tracking.Sport
 import com.meridian.tracker.tracking.TrackPoint
+import com.meridian.tracker.ui.screens.comparison
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -100,6 +104,28 @@ class StatsTest {
     }
 
     @Test
+    fun plannedRestDaysCarryAStreakWithoutCounting() {
+        val today = LocalDate.of(2026, 10, 14)
+        fun on(vararg back: Long) = back.map { b ->
+            ActivityRecord("s$b", "s", Sport.RUN, today.minusDays(b).atTime(7, 0).atZone(zone).toInstant().toEpochMilli(), 5000.0, 1_800_000, 1_800_000, 0.0, emptyList(), 0.0, 0L, emptyList())
+        }
+        fun rest(vararg back: Long) = back.map { today.minusDays(it) }.toSet()
+        // Ran 1, 3, 4 and 7 days ago; 2, 5 and 6 days ago were rest days.
+        val runs = on(1, 3, 4, 7)
+        assertEquals(1, Coach.currentDayStreak(runs, today, zone))
+        assertEquals(4, Coach.currentDayStreak(runs, today, zone, rest(2, 5, 6)))
+        assertEquals(4, Stats.longestDayStreak(runs, zone, rest(2, 5, 6)))
+        // One missed session among the rest days still ends it.
+        assertEquals(3, Coach.currentDayStreak(runs, today, zone, rest(2, 5)))
+        assertEquals(3, Stats.longestDayStreak(runs, zone, rest(2, 5)))
+        // Resting yesterday and today keeps it alive; resting alone never makes a streak.
+        assertEquals(2, Coach.currentDayStreak(on(2, 3), today, zone, rest(0, 1)))
+        assertEquals(0, Coach.currentDayStreak(emptyList(), today, zone, rest(0, 1, 2)))
+        assertTrue(Badges.earned(runs, zone, rest = rest(2, 5, 6)).any { it.def.id == "streak-3" })
+        assertFalse(Badges.earned(on(1, 3, 5), zone).any { it.def.id == "streak-3" })
+    }
+
+    @Test
     fun streaks() {
         val days = listOf(1, 2, 3, 5, 6).map { run("d$it", LocalDate.of(2026, 10, it), 2000.0) }
         assertEquals(3, Stats.longestDayStreak(days, zone))
@@ -124,6 +150,21 @@ class StatsTest {
         assertTrue("effort-5000" in newOnes)
         assertTrue("climb" in newOnes)
         assertTrue("distance" !in newOnes)
+        // The best it replaced is known, so the page can say how much better it was.
+        val before = Stats.personalBests(listOf(first), Sport.RUN).first { it.spec.key == "effort-5000" }.value
+        assertEquals(before, Stats.newBestsFor(second, all).first { it.spec.key == "effort-5000" }.previous!!, 0.001)
+    }
+
+    @Test
+    fun aWeekInProgressIsNeverToldItIsBehind() {
+        val monday = LocalDate.of(2026, 10, 12)
+        val lastWeek = run("a", LocalDate.of(2026, 10, 6), 10_000.0)
+        val now = run("b", LocalDate.of(2026, 10, 13), 4000.0)
+        val s = Stats.summarize(listOf(lastWeek, now), Period.WEEK, monday, zone)
+        assertEquals("6.0 km to match last week", comparison(s, current = true))
+        assertEquals("6.0 km less than the week before", comparison(s, current = false))
+        val ahead = Stats.summarize(listOf(lastWeek, now.copy(distanceM = 12_100.0)), Period.WEEK, monday, zone)
+        assertEquals("2.1 km more than last week", comparison(ahead, current = true))
     }
 
     @Test

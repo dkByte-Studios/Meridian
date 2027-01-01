@@ -45,6 +45,16 @@ object TrackingManager {
     /** Live ghost gap and route progress while recording. */
     val live: StateFlow<GuideLive> = _live.asStateFlow()
 
+    private val _workout = MutableStateFlow<WorkoutProgress?>(null)
+    /** Where you are in today's guided workout. Null when this recording has none. */
+    val workout: StateFlow<WorkoutProgress?> = _workout.asStateFlow()
+
+    private val _voiceMuted = MutableStateFlow(false)
+    /** The speaker button on the recording panel: quiet for this recording only. */
+    val voiceMuted: StateFlow<Boolean> = _voiceMuted.asStateFlow()
+
+    fun toggleVoice() = _voiceMuted.update { !it }
+
     private var ghostTracker: GhostTracker? = null
     private var follower: RouteFollower? = null
 
@@ -84,6 +94,20 @@ object TrackingManager {
         follower = null
         _guide.value = Guide()
         _live.value = GuideLive()
+        _workout.value = null
+    }
+
+    /** Called every second by the service, so steps change on time with the screen off. */
+    @Synchronized
+    fun advanceWorkout() {
+        val s = _state.value
+        if (s.status == RecordStatus.RECORDING) _workout.update { it?.update(s.distanceM, s.elapsedMs(SystemClock.elapsedRealtime())) }
+    }
+
+    @Synchronized
+    fun skipStep() {
+        val s = _state.value
+        if (s.status != RecordStatus.IDLE) _workout.update { it?.skip(s.distanceM, s.elapsedMs(SystemClock.elapsedRealtime())) }
     }
 
     private fun updateLive(lat: Double, lon: Double) {
@@ -152,6 +176,8 @@ object TrackingManager {
             hasBarometer = hasBarometer,
             heartRate = current.heartRate,
         )
+        _voiceMuted.value = false
+        _workout.value = _guide.value.target?.workout?.let { WorkoutProgress(it) }
     }
 
     @Synchronized
@@ -398,9 +424,6 @@ object TrackingManager {
         return "$part ${sport.label}"
     }
 }
-
-/** Today's plan session, shown as a progress bar while recording. */
-data class SessionTarget(val title: String, val distanceM: Double?, val minutes: Int?)
 
 data class Guide(
     val ghost: ActivityRecord? = null,

@@ -60,6 +60,7 @@ import com.meridian.tracker.ui.screens.OfflineMapsScreen
 import com.meridian.tracker.ui.screens.ProgressScreen
 import com.meridian.tracker.ui.screens.ReviewScreen
 import com.meridian.tracker.ui.screens.ShareScreen
+import com.meridian.tracker.ui.screens.SettingsPage
 import com.meridian.tracker.ui.screens.SettingsScreen
 import com.meridian.tracker.ui.screens.SensorsScreen
 import com.meridian.tracker.ui.screens.GearScreen
@@ -143,12 +144,14 @@ private fun MeridianRoot() {
     var reviewKey by rememberSaveable { mutableStateOf<String?>(null) } // e.g. "YEAR:2026-01-01"
     var showOffline by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var showSensors by rememberSaveable { mutableStateOf(false) }
     var showGear by rememberSaveable { mutableStateOf(false) }
     var shareTarget by rememberSaveable { mutableStateOf<String?>(null) } // "draft" or an activity id
     var showRouteBuilder by rememberSaveable { mutableStateOf(false) }
     // A plan session asking the route planner for a route of that length.
     var routeIdea by remember { mutableStateOf<RouteIdea?>(null) }
+    var planSetup by remember { mutableStateOf(false) }
     var showHeatmap by rememberSaveable { mutableStateOf(false) }
     var showBadges by rememberSaveable { mutableStateOf(false) }
 
@@ -174,7 +177,7 @@ private fun MeridianRoot() {
         else -> "record"
     }
     val showNav = screenKey == "record" && tracking.status == RecordStatus.IDLE ||
-        screenKey == "list" || screenKey == "plan" || screenKey == "progress"
+        screenKey == "list" || screenKey == "plan" && !planSetup || screenKey == "progress"
 
     BackHandler(enabled = screenKey == "list" || screenKey == "plan" || screenKey == "progress") { tab = Tab.RECORD }
 
@@ -258,6 +261,7 @@ private fun MeridianRoot() {
                         "plan" -> PlanScreen(
                             onStartSession = { goRecord() },
                             onSuggestRoute = { routeIdea = it; showRouteBuilder = true },
+                            onSetup = { planSetup = it },
                         )
                         "routes" -> RouteBuilderScreen(
                             onBack = { showRouteBuilder = false; routeIdea = null },
@@ -298,6 +302,8 @@ private fun MeridianRoot() {
                         "sensors" -> SensorsScreen(onBack = { showSensors = false })
                         "gear" -> GearScreen(onBack = { showGear = false })
                         "settings" -> SettingsScreen(
+                            page = settingsPage,
+                            onPage = { settingsPage = it },
                             onBack = { showSettings = false },
                             onOpenOfflineMaps = { showOffline = true },
                             onOpenSensors = { showSensors = true },

@@ -40,13 +40,13 @@ object Indoor {
 
     fun distanceFromSteps(steps: Int, strideM: Double): Double = (steps.coerceAtLeast(0) * strideM).coerceAtMost(MAX_DISTANCE_M)
 
-    /** Kilometre splits and the unfinished last stretch for an even effort over [distanceM] in [movingMs]. */
-    fun splits(distanceM: Double, movingMs: Long): Triple<List<Long>, Double, Long> {
+    /** Splits of [unitM] and the unfinished last stretch for an even effort over [distanceM] in [movingMs]. */
+    fun splits(distanceM: Double, movingMs: Long, unitM: Double = 1000.0): Triple<List<Long>, Double, Long> {
         if (distanceM < 1.0 || movingMs <= 0) return Triple(emptyList(), 0.0, 0L)
-        val perKm = (movingMs * 1000.0 / distanceM).roundToLong()
-        val whole = floor(distanceM / 1000.0).toInt()
-        val partialM = distanceM - whole * 1000.0
-        return Triple(List(whole) { perKm }, partialM, (perKm * partialM / 1000.0).roundToLong())
+        val perUnit = (movingMs * unitM / distanceM).roundToLong()
+        val whole = floor(distanceM / unitM).toInt()
+        val partialM = distanceM - whole * unitM
+        return Triple(List(whole) { perUnit }, partialM, (perUnit * partialM / unitM).roundToLong())
     }
 
     /**

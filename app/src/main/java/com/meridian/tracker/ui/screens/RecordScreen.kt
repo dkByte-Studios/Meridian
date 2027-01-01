@@ -29,11 +29,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -52,9 +54,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -65,11 +66,20 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meridian.tracker.data.ActivityStore
+import com.meridian.tracker.data.Coach
+import com.meridian.tracker.data.GoalMetric
+import com.meridian.tracker.data.GoalProgress
+import com.meridian.tracker.data.Goals
+import com.meridian.tracker.data.Period
 import com.meridian.tracker.data.Prefs
+import com.meridian.tracker.data.Stats
+import com.meridian.tracker.data.TodaySession
 import com.meridian.tracker.data.ExtrasStore
 import com.meridian.tracker.data.PlannedRoute
 import com.meridian.tracker.tracking.Guide
@@ -91,18 +101,25 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.meridian.tracker.tracking.RecordStatus
 import com.meridian.tracker.tracking.TrackingManager
 import com.meridian.tracker.tracking.TrackingState
+import com.meridian.tracker.tracking.Voice
+import com.meridian.tracker.tracking.WorkoutProgress
 import com.meridian.tracker.ui.Format
 import com.meridian.tracker.ui.components.CircleIconButton
 import com.meridian.tracker.ui.components.GpsPill
 import com.meridian.tracker.ui.components.HoldButton
+import com.meridian.tracker.ui.components.HillShape
 import com.meridian.tracker.ui.components.HorizontalHairline
 import com.meridian.tracker.ui.components.MIcons
 import com.meridian.tracker.ui.components.MapMode
 import com.meridian.tracker.ui.components.PillButton
+import com.meridian.tracker.ui.components.Ring
 import com.meridian.tracker.ui.components.RouteMap
 import com.meridian.tracker.ui.components.SportSelector
 import com.meridian.tracker.ui.components.StatCell
 import com.meridian.tracker.ui.components.VerticalHairline
+import com.meridian.tracker.ui.components.pineHill
+import com.meridian.tracker.ui.components.tightDot
+import com.meridian.tracker.ui.theme.LightStatusBarIcons
 import com.meridian.tracker.ui.theme.MColors
 import com.meridian.tracker.ui.theme.MType
 import kotlinx.coroutines.delay
@@ -116,6 +133,7 @@ fun RecordScreen(onOpenSettings: () -> Unit, onOpenRouteBuilder: () -> Unit, onO
     val state by TrackingManager.state.collectAsStateWithLifecycle()
     val guide by TrackingManager.guide.collectAsStateWithLifecycle()
     val live by TrackingManager.live.collectAsStateWithLifecycle()
+    val workout by TrackingManager.workout.collectAsStateWithLifecycle()
     val savedRoutes by ExtrasStore.routes.collectAsStateWithLifecycle()
     var pickingRoute by remember { mutableStateOf(false) }
     val activities by ActivityStore.activities.collectAsStateWithLifecycle()
@@ -123,6 +141,12 @@ fun RecordScreen(onOpenSettings: () -> Unit, onOpenRouteBuilder: () -> Unit, onO
     val density = LocalDensity.current
     val hr by HeartRateMonitor.state.collectAsStateWithLifecycle()
     val countSteps by Prefs.countSteps.collectAsStateWithLifecycle()
+    val plan by ExtrasStore.plan.collectAsStateWithLifecycle()
+    val monthly by ExtrasStore.monthly.collectAsStateWithLifecycle()
+    val goals by ExtrasStore.goals.collectAsStateWithLifecycle()
+    val restDays by ExtrasStore.restDays.collectAsStateWithLifecycle()
+    val today = LocalDate.now()
+    val session = remember(plan, monthly, activities, today) { TodaySession.of(plan, monthly, activities, today) }
     val askedSteps by Prefs.askedSteps.collectAsStateWithLifecycle()
 
     // Live heart rate on this screen too, so you can check the strap before you start.
@@ -167,8 +191,12 @@ fun RecordScreen(onOpenSettings: () -> Unit, onOpenRouteBuilder: () -> Unit, onO
             countdown = n - 1
         }
     }
+    // Starting a sport that counts toward today's session makes that session your target.
+    val target = guide.target ?: session?.target?.takeIf { !session.done && state.sport in session.sports }
+    var guided by rememberSaveable(today) { mutableStateOf(true) }
     fun beginStart() {
         follow = true
+        TrackingManager.setTarget(if (guided) target else target?.copy(workout = null))
         if (countdownEnabled) countdown = 3 else TrackingManager.startRecording(context)
     }
     // Ask for "Physical activity" once, the first time you start a run or walk, so steps can be counted.
@@ -187,6 +215,10 @@ fun RecordScreen(onOpenSettings: () -> Unit, onOpenRouteBuilder: () -> Unit, onO
 
     var panelHeightPx by remember { mutableIntStateOf(0) }
     val panelHeight = with(density) { panelHeightPx.toDp() }
+    var heroHeightPx by remember { mutableIntStateOf(0) }
+    val idle = state.status == RecordStatus.IDLE
+    val topHeight = if (idle) with(density) { heroHeightPx.toDp() } else 96.dp
+    LightStatusBarIcons(idle)
 
     LaunchedEffect(state.status) {
         if (state.status != RecordStatus.RECORDING) locked = false
@@ -210,38 +242,42 @@ fun RecordScreen(onOpenSettings: () -> Unit, onOpenRouteBuilder: () -> Unit, onO
             follow = follow,
             onUserPan = { follow = false },
             controlsBottomPadding = panelHeight + 8.dp,
-            controlsTopPadding = 96.dp,
+            controlsTopPadding = topHeight,
             plannedRoute = guide.route?.points,
             ghost = live.ghostPos,
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Top scrim + bar
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(150.dp)
-                .background(Brush.verticalGradient(listOf(MColors.Bg, MColors.Bg.copy(alpha = 0f))))
-        )
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "MERIDIAN",
-                style = MType.Wordmark,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 8.dp),
+        if (idle) {
+            TodayHero(
+                session = session,
+                sport = state.sport,
+                weekM = activities.filter { it.startTimeMs >= startOfWeekMs() }.sumOf { it.distanceM },
+                weekGoal = goals.firstOrNull { it.period == Period.WEEK && it.metric == GoalMetric.DISTANCE }?.let { Goals.progress(it, activities, today) },
+                streak = Coach.currentDayStreak(activities, today, rest = restDays),
+                activeToday = activities.any { Stats.localDate(it.startTimeMs, ZoneId.systemDefault()) == today },
+                onOpenSettings = onOpenSettings,
+                modifier = Modifier.onSizeChanged { heroHeightPx = it.height },
             )
-            if (state.status == RecordStatus.IDLE) {
-                CircleIconButton(MIcons.Settings, "Settings", onClick = onOpenSettings, size = 40.dp)
-                Spacer(Modifier.width(8.dp))
+            if (state.sport.usesGps) GpsPill(quality, null, Modifier.padding(start = 16.dp, top = topHeight))
+        } else {
+            // Top scrim + bar
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(150.dp)
+                    .background(Brush.verticalGradient(listOf(MColors.Bg, MColors.Bg.copy(alpha = 0f))))
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 24.dp, end = 16.dp, top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Meridian", style = MType.Heading, modifier = Modifier.weight(1f))
+                if (state.sport.usesGps) GpsPill(quality, state.lastFix?.accuracy)
             }
-            if (state.sport.usesGps) GpsPill(quality, state.lastFix?.accuracy)
         }
 
         // Recenter
@@ -264,26 +300,24 @@ fun RecordScreen(onOpenSettings: () -> Unit, onOpenRouteBuilder: () -> Unit, onO
                 .onSizeChanged { panelHeightPx = it.height }
                 .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .background(MColors.Surface)
-                .border(1.dp, MColors.Hairline, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .navigationBarsPadding()
                 .animateContentSize(tween(220))
-                .padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+                .padding(bottom = 16.dp),
         ) {
-            PanelHandle(collapsed = collapsed, onToggle = { collapsed = it })
+            if (idle) Spacer(Modifier.height(20.dp)) else PanelHandle(collapsed = collapsed, onToggle = { collapsed = it })
 
             AnimatedContent(
-                targetState = state.status == RecordStatus.IDLE,
+                targetState = idle,
                 transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(200)) },
                 label = "panel",
-            ) { idle ->
-                if (idle) {
+            ) { showIdle ->
+                if (showIdle) {
                     IdlePanel(
                         state = state,
-                        collapsed = collapsed,
                         quality = quality,
-                        weekDistanceM = activities.filter { it.startTimeMs >= startOfWeekMs() }.sumOf { it.distanceM },
-                        weekCount = activities.count { it.startTimeMs >= startOfWeekMs() },
                         guide = guide,
+                        guided = guided.takeIf { target?.workout != null },
+                        onGuided = { guided = it },
                         hr = hr,
                         onOpenSensors = onOpenSensors,
                         onPickRoute = { pickingRoute = true },
@@ -295,6 +329,7 @@ fun RecordScreen(onOpenSettings: () -> Unit, onOpenRouteBuilder: () -> Unit, onO
                         collapsed = collapsed,
                         guide = guide,
                         live = live,
+                        workout = workout,
                         now = now,
                         locked = locked,
                         sensorPaired = hr.device != null,
@@ -318,7 +353,6 @@ fun RecordScreen(onOpenSettings: () -> Unit, onOpenRouteBuilder: () -> Unit, onO
         countdown?.let { n ->
             CountdownOverlay(
                 value = n,
-                sportLabel = state.sport.label,
                 onSkip = { countdown = 0 },
                 onCancel = { countdown = null },
             )
@@ -333,10 +367,10 @@ private fun IndoorBackdrop(modifier: Modifier = Modifier) {
         modifier.background(Brush.verticalGradient(listOf(MColors.Bg, MColors.Surface))),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(bottom = 160.dp)) {
-            Text("INDOOR", style = MType.Hero.copy(color = MColors.Hairline))
-            Spacer(Modifier.height(6.dp))
-            Text("NO ROUTE · NO GPS", style = MType.Label.copy(color = MColors.Faint))
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 160.dp)) {
+            Text("Indoor", style = MType.Title.copy(color = MColors.Muted))
+            Spacer(Modifier.height(4.dp))
+            Text("No route, no GPS", style = MType.Small)
         }
     }
 }
@@ -397,113 +431,210 @@ private fun PanelHandle(collapsed: Boolean, onToggle: (Boolean) -> Unit) {
 
 // ---- Idle --------------------------------------------------------------------------------------
 
+/** The pine hill at the top: what today asks for, how the week is going, and your streak. */
+@Composable
+private fun TodayHero(
+    session: TodaySession?,
+    sport: Sport,
+    weekM: Double,
+    weekGoal: GoalProgress?,
+    streak: Int,
+    activeToday: Boolean,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .pineHill(HillShape)
+            .statusBarsPadding()
+            .padding(start = 24.dp, end = 8.dp, bottom = 72.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Meridian", style = MType.Heading.copy(color = MColors.OnPine, fontSize = 19.sp), modifier = Modifier.weight(1f))
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onOpenSettings)
+                    .semantics { contentDescription = "Settings" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(MIcons.Settings, contentDescription = null, tint = MColors.OnPine, modifier = Modifier.size(22.dp))
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp, end = 12.dp)) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                val soft = MType.Small.copy(color = MColors.OnPineMuted)
+                Text(if (session == null || session.isRest) "Today" else if (session.done) "Today's session is done" else "Today's session", style = soft)
+                Text(
+                    session?.title ?: "No plan today",
+                    style = MType.Title.copy(color = MColors.OnPine, fontSize = 28.sp, lineHeight = 32.sp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                session?.target?.let { t ->
+                    Row {
+                        Text(
+                            tightDot(t.shownDistanceM?.let { Format.dist1(it) } ?: "${t.shownMinutes}"),
+                            style = MType.Figure.copy(color = MColors.Sun, fontSize = 42.sp, lineHeight = 50.sp, letterSpacing = (-0.06).em),
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                        Text(
+                            if (t.distanceM != null) " ${Format.distUnit}" else " min",
+                            style = MType.Unit.copy(color = MColors.OnPine, fontSize = 17.sp),
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                    }
+                }
+                Text(
+                    when {
+                        session == null -> "Any distance counts."
+                        session.done -> "Nice work. Anything more is a bonus."
+                        else -> session.detail
+                    },
+                    style = soft,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            WeekRing(weekM, weekGoal, comingM = if (session != null && !session.done && !session.isRest) session.distanceM else 0.0)
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(MIcons.Flame, contentDescription = null, tint = MColors.Sun, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            val days = "$streak-day streak."
+            Text(
+                when {
+                    activeToday -> if (streak > 1) "$days Nice work." else "Day 1 of a new streak."
+                    streak == 0 -> "${sport.verb} today to start a streak."
+                    session?.isRest == true -> "$days Resting today won't break it."
+                    else -> "$days ${sport.verb} today to make it ${streak + 1}."
+                },
+                style = MType.Body.copy(color = MColors.OnPine, fontWeight = FontWeight.Bold),
+            )
+        }
+    }
+}
+
+private val Sport.verb: String get() = if (isRunning) "Run" else label
+
+/** This week's distance against your weekly goal. The quieter arc shows where today's session would take you. */
+@Composable
+private fun WeekRing(weekM: Double, goal: GoalProgress?, comingM: Double) {
+    val done = goal?.value ?: weekM
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(118.dp), contentAlignment = Alignment.Center) {
+            Ring(
+                fraction = goal?.fraction?.toFloat() ?: 0f,
+                color = MColors.Sun,
+                track = Color.Black.copy(alpha = 0.25f),
+                ghost = goal?.let { ((done + comingM) / it.goal.target).toFloat() } ?: 0f,
+                ghostColor = MColors.Contour,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(tightDot(Format.dist1(done)), style = MType.Figure.copy(color = MColors.OnPine, fontSize = 24.sp, lineHeight = 28.sp), maxLines = 1)
+                Text(
+                    goal?.let { "of ${Format.dist1(it.goal.target).removeSuffix(".0")} ${Format.distUnit}" } ?: Format.distUnit,
+                    style = MType.Small.copy(color = MColors.OnPineMuted, fontSize = 13.sp),
+                    maxLines = 1,
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text("This week", style = MType.Small.copy(color = MColors.OnPineMuted))
+    }
+}
+
 @Composable
 private fun IdlePanel(
     state: TrackingState,
-    collapsed: Boolean,
     quality: GpsQuality,
-    weekDistanceM: Double,
-    weekCount: Int,
     guide: Guide,
+    /** Whether today's steps will be called out. Null when there are none. */
+    guided: Boolean?,
+    onGuided: (Boolean) -> Unit,
     hr: HeartRateMonitor.HrState,
     onOpenSensors: () -> Unit,
     onPickRoute: () -> Unit,
     onStart: () -> Unit,
 ) {
     val indoor = !state.sport.usesGps
-    val ready = indoor || quality == GpsQuality.GOOD || quality == GpsQuality.STRONG
     val context = LocalContext.current
     val stepsReady = StepPermission.granted(context) || !StepPermission.hasSensor(context)
     Column(Modifier.fillMaxWidth()) {
-        SportSelector(state.sport, onSelect = TrackingManager::setSport, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(10.dp))
-        // Status on the left, START on the right: everything within thumb reach, no scrolling.
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (indoor) "INDOOR · NO GPS" else when (quality) {
-                        GpsQuality.SEARCHING -> "FINDING GPS"
-                        GpsQuality.WEAK -> "WEAK GPS"
-                        else -> "GPS LOCKED"
-                    },
-                    style = MType.Label.copy(color = if (ready) MColors.Accent else MColors.Danger),
+        SportSelector(state.sport, onSelect = TrackingManager::setSport, modifier = Modifier.fillMaxWidth(), edge = 16.dp)
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth()) {
+                GuideItem(
+                    MIcons.Route,
+                    guide.route?.let { if (guide.ghost != null) "Ghost: ${it.name}" else it.name } ?: "Follow a route",
+                    onClick = onPickRoute,
+                    onClear = if (guide.route != null) ({ TrackingManager.setRoute(null) }) else null,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    if (indoor) {
-                        if (stepsReady) "Distance comes from your steps. You can set it to the treadmill's number afterwards."
-                        else "Allow Physical activity when asked so steps can measure distance, or enter it afterwards."
-                    } else when (quality) {
-                        GpsQuality.SEARCHING -> "Step outside for a faster lock."
-                        GpsQuality.WEAK -> "Recording tidies up once it improves."
-                        else -> "You're ready to go."
-                    },
-                    style = MType.Body.copy(fontSize = MType.Body.fontSize * 0.9f, lineHeight = MType.Body.lineHeight * 0.9f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(10.dp))
-                Text("THIS WEEK", style = MType.Label.copy(color = MColors.Faint))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(Format.km(weekDistanceM), style = MType.Number)
-                    Text(" ${Format.distUnit}", style = MType.Unit)
-                    Text("  ·  $weekCount", style = MType.Number.copy(color = MColors.Muted))
-                    Text(if (weekCount == 1) " activity" else " activities", style = MType.Unit, maxLines = 1)
+                if (hr.device != null) HeartItem(hr, onClick = onOpenSensors, modifier = Modifier.weight(1f))
+            }
+            guide.target?.let { t ->
+                val amount = t.shownDistanceM?.let { "${Format.dist1(it)} ${Format.distUnit}" } ?: "${t.shownMinutes} min"
+                GuideItem(MIcons.Flag, "Target: $amount", onClick = null, onClear = { TrackingManager.setTarget(null) })
+            }
+            if (guided != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .toggleable(guided, role = Role.Switch, onValueChange = onGuided)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(MIcons.Pulse, contentDescription = null, tint = if (guided) MColors.Accent else MColors.Muted, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Guide me through each step",
+                        style = MType.Body.copy(color = if (guided) MColors.Text else MColors.Muted, fontWeight = FontWeight.Bold),
+                        modifier = Modifier.weight(1f),
+                    )
+                    MSwitch(guided)
                 }
             }
-            Spacer(Modifier.width(12.dp))
-            StartButton(ready = ready, onStart = onStart)
-        }
-        if (!collapsed) {
-            Spacer(Modifier.height(10.dp))
-            GuideChips(guide, onPickRoute)
-            if (hr.device != null) {
-                Spacer(Modifier.height(8.dp))
-                HeartChip(hr, onClick = onOpenSensors)
+            val hint = when {
+                indoor && stepsReady -> "Distance comes from your steps. You can set it to the treadmill's number afterwards."
+                indoor -> "Allow Physical activity when asked so steps can measure distance, or enter it afterwards."
+                quality == GpsQuality.SEARCHING -> "Still finding GPS. Step outside for a faster lock."
+                quality == GpsQuality.WEAK -> "GPS is weak. Recording tidies up once it improves."
+                else -> null
             }
+            if (hint != null) Text(hint, style = MType.Small, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 2.dp))
+            Spacer(Modifier.height(10.dp))
+            StartButton("Start ${state.sport.label.lowercase()}", onStart)
         }
     }
 }
 
 @Composable
-private fun StartButton(ready: Boolean, onStart: () -> Unit) {
+private fun StartButton(label: String, onStart: () -> Unit) {
     val haptics = LocalHapticFeedback.current
-    val pulse = rememberInfiniteTransition(label = "start")
-    val t by pulse.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Restart),
-        label = "ring",
-    )
-    Box(
+    Row(
         Modifier
-            .size(104.dp)
-            .drawBehind {
-                if (ready) {
-                    val base = size.minDimension / 2 * 0.76f
-                    drawCircle(
-                        color = MColors.Accent.copy(alpha = 0.35f * (1f - t)),
-                        radius = base + (size.minDimension / 2 - base) * t,
-                        style = Stroke(2.dp.toPx()),
-                    )
-                }
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .shadow(8.dp, CircleShape)
+            .background(MColors.Sun)
+            .clickable(role = Role.Button) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onStart()
             },
-        contentAlignment = Alignment.Center,
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(84.dp)
-                .clip(CircleShape)
-                .background(MColors.Accent)
-                .clickable(role = Role.Button, onClickLabel = "Start recording") {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onStart()
-                }
-                .semantics { contentDescription = "Start recording" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("START", style = MType.Button.copy(color = MColors.OnAccent, letterSpacing = MType.Wordmark.letterSpacing * 0.6f))
-        }
+        Icon(MIcons.Play, contentDescription = null, tint = MColors.OnSun, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(label, style = MType.Button.copy(color = MColors.OnSun, fontSize = 20.sp, lineHeight = 26.sp))
     }
 }
 
@@ -515,6 +646,7 @@ private fun LivePanel(
     collapsed: Boolean,
     guide: Guide,
     live: GuideLive,
+    workout: WorkoutProgress?,
     now: Long,
     locked: Boolean,
     sensorPaired: Boolean,
@@ -527,31 +659,55 @@ private fun LivePanel(
         null
     }
     val avgSpeed = if (state.movingMs > 0) state.distanceM / (state.movingMs / 1000.0) else 0.0
-    val hero = MType.Hero.copy(fontSize = 68.sp, lineHeight = 70.sp, letterSpacing = (-2.5).sp)
+    // In a guided workout the step is the big number, and the total steps back.
+    val heroSize = if (workout == null) 64.sp else 46.sp
+    val hero = MType.Figure.copy(fontSize = heroSize, lineHeight = heroSize * 1.1f, letterSpacing = (-0.07).em)
 
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             StatusChip(paused = paused, sportLabel = state.sport.label)
             Spacer(Modifier.weight(1f))
             if (!paused && !locked) {
-                CircleIconButton(MIcons.Lock, "Lock screen", onClick = onLock, size = 40.dp)
+                val context = LocalContext.current
+                val voiceMode by Prefs.voice.collectAsStateWithLifecycle()
+                val muted by TrackingManager.voiceMuted.collectAsStateWithLifecycle()
+                // Only there when Meridian could speak: headphones come and go mid-run.
+                if (remember(voiceMode, now / 3_000) { Voice.allowed(context) }) {
+                    CircleIconButton(
+                        if (muted) MIcons.Muted else MIcons.Sound,
+                        if (muted) "Turn voice on" else "Mute voice",
+                        onClick = TrackingManager::toggleVoice,
+                        size = 48.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                CircleIconButton(MIcons.Lock, "Lock screen", onClick = onLock, size = 48.dp)
             } else {
-                Spacer(Modifier.size(40.dp))
+                Spacer(Modifier.size(48.dp))
             }
         }
         Spacer(Modifier.height(4.dp))
+        if (workout != null) {
+            Spacer(Modifier.height(4.dp))
+            StepCard(workout, guide.target, state, now, paused, locked)
+            Spacer(Modifier.height(12.dp))
+            if (!collapsed) {
+                WorkoutStrip(workout, guide.target?.secPerM ?: 0.36, state, now)
+                Spacer(Modifier.height(4.dp))
+            }
+        }
 
         // Distance with the pause button beside it, so the big control sits right under your thumb.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
                 Text(
-                    Format.km(state.distanceM),
+                    tightDot(Format.km(state.distanceM)),
                     style = hero.copy(color = if (paused) MColors.Muted else MColors.Text),
                     maxLines = 1,
                     softWrap = false,
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(Format.distUnit, style = MType.Unit.copy(fontSize = MType.Unit.fontSize * 1.2f), modifier = Modifier.padding(bottom = 10.dp))
+                Text(Format.distUnit, style = MType.Unit.copy(fontSize = MType.Unit.fontSize * 1.2f), modifier = Modifier.padding(bottom = if (workout == null) 10.dp else 6.dp))
             }
             if (!paused && !locked) {
                 Spacer(Modifier.width(8.dp))
@@ -576,21 +732,24 @@ private fun LivePanel(
             VerticalHairline(Modifier.padding(horizontal = 10.dp))
             StatCell("Climb", Format.meters(state.elevationGainM), "m", Modifier.weight(1f))
         }
-        if (!collapsed) {
+        if (!collapsed && workout != null) {
+            // Steps would crowd the panel here; your heart rate is worth the room.
+            BodyRow(state.copy(steps = null), sensorPaired)
+        } else if (!collapsed) {
             HorizontalHairline()
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth()) {
                 Text(
-                    if (state.sport.showsSpeed) "AVG ${Format.speedKmh(avgSpeed)} ${Format.speedUnit.uppercase()}" else "AVG ${Format.pace(avgPace)} ${Format.paceUnit.uppercase()}",
-                    style = MType.Label,
+                    if (state.sport.showsSpeed) "Average ${Format.speedKmh(avgSpeed)} ${Format.speedUnit}" else "Average ${Format.pace(avgPace)} ${Format.paceUnit}",
+                    style = MType.Small,
                     modifier = Modifier.weight(1f),
                 )
-                Text("MOVING ${Format.duration(state.movingMs)}", style = MType.Label)
+                Text("Moving ${Format.duration(state.movingMs)}", style = MType.Small)
             }
             BodyRow(state, sensorPaired)
         }
         // The route / ghost / target guide stays visible even when compact: it's what you follow.
-        LiveGuide(state, guide, live)
+        LiveGuide(state, if (workout == null) guide else guide.copy(target = null), live)
 
         if (paused && !locked) {
             Spacer(Modifier.height(14.dp))
@@ -629,13 +788,13 @@ private fun BodyRow(state: TrackingState, sensorPaired: Boolean) {
     Spacer(Modifier.height(12.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (bpm != null) {
-            MetricPill(MIcons.HeartFilled, "$bpm", "BPM · Z${HeartRate.zoneOf(bpm)}", highlight = true)
+            MetricPill(MIcons.HeartFilled, "$bpm", "bpm, zone ${HeartRate.zoneOf(bpm)}", highlight = true)
         } else if (sensorPaired) {
-            MetricPill(MIcons.Heart, "–", "BPM", highlight = false)
+            MetricPill(MIcons.Heart, "–", "bpm", highlight = false)
         }
         if (steps != null) {
             val cadence = state.cadence?.takeIf { it > 0 }
-            MetricPill(MIcons.Steps, Format.count(steps), if (cadence != null) "STEPS · $cadence SPM" else "STEPS", highlight = false)
+            MetricPill(MIcons.Steps, Format.count(steps), if (cadence != null) "steps, $cadence a minute" else "steps", highlight = false)
         }
     }
 }
@@ -645,44 +804,30 @@ private fun MetricPill(icon: ImageVector, value: String, unit: String, highlight
     Row(
         Modifier
             .clip(CircleShape)
-            .background(if (highlight) MColors.Accent.copy(alpha = 0.12f) else MColors.Surface2)
+            .background(if (highlight) MColors.EmberSoft else MColors.Surface2)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = MColors.Accent, modifier = Modifier.size(14.dp))
+        Icon(icon, contentDescription = null, tint = if (highlight) MColors.Ember else MColors.Accent, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(7.dp))
-        Text(value, style = MType.Number.copy(fontSize = MType.Number.fontSize * 0.9f))
+        Text(value, style = MType.Figure)
         Spacer(Modifier.width(5.dp))
-        Text(unit, style = MType.Label.copy(color = if (highlight) MColors.Accent else MColors.Muted), maxLines = 1)
+        Text(unit, style = MType.Small.copy(color = if (highlight) MColors.Ember else MColors.Muted), maxLines = 1)
     }
 }
 
 @Composable
-private fun HeartChip(hr: HeartRateMonitor.HrState, onClick: () -> Unit) {
-    val name = hr.device?.name?.uppercase() ?: ""
+private fun HeartItem(hr: HeartRateMonitor.HrState, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val bpm = hr.bpm
     val live = hr.status == HeartRateMonitor.Status.CONNECTED && bpm != null
     val label = when {
-        live -> "$bpm BPM · $name"
-        hr.status == HeartRateMonitor.Status.BLUETOOTH_OFF -> "BLUETOOTH OFF · $name"
-        hr.status == HeartRateMonitor.Status.NO_PERMISSION -> "ALLOW NEARBY DEVICES · $name"
-        hr.status == HeartRateMonitor.Status.NO_SIGNAL -> "NO HEART RATE · $name"
-        else -> "CONNECTING · $name"
+        live -> "Strap $bpm"
+        hr.status == HeartRateMonitor.Status.BLUETOOTH_OFF -> "Bluetooth is off"
+        hr.status == HeartRateMonitor.Status.NO_PERMISSION -> "Allow nearby devices"
+        hr.status == HeartRateMonitor.Status.NO_SIGNAL -> "No heart rate"
+        else -> "Connecting"
     }
-    Row(
-        Modifier
-            .height(36.dp)
-            .clip(CircleShape)
-            .background(if (live) MColors.Accent.copy(alpha = 0.12f) else Color.Transparent)
-            .border(1.dp, if (live) MColors.Accent.copy(alpha = 0.6f) else MColors.Stroke, CircleShape)
-            .clickable(role = Role.Button, onClickLabel = "Heart-rate sensor settings", onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(if (live) MIcons.HeartFilled else MIcons.Heart, contentDescription = null, tint = if (live) MColors.Accent else MColors.Muted, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label, style = MType.Label.copy(color = if (live) MColors.Accent else MColors.Text), maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+    GuideItem(if (live) MIcons.HeartFilled else MIcons.Heart, label, onClick = onClick, onClear = null, modifier = modifier, tint = if (live) MColors.Ember else MColors.Muted)
 }
 
 @Composable
@@ -692,7 +837,7 @@ private fun PauseButton(onPause: () -> Unit) {
         Modifier
             .size(72.dp)
             .clip(CircleShape)
-            .background(MColors.Accent)
+            .background(MColors.Sun)
             .clickable(role = Role.Button, onClickLabel = "Pause") {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 onPause()
@@ -700,7 +845,7 @@ private fun PauseButton(onPause: () -> Unit) {
             .semantics { contentDescription = "Pause" },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(MIcons.Pause, contentDescription = null, tint = MColors.OnAccent, modifier = Modifier.size(28.dp))
+        Icon(MIcons.Pause, contentDescription = null, tint = MColors.OnSun, modifier = Modifier.size(28.dp))
     }
 }
 
@@ -728,52 +873,31 @@ private fun StatusChip(paused: Boolean, sportLabel: String) {
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            if (paused) "PAUSED" else "RECORDING · ${sportLabel.uppercase()}",
-            style = MType.Label.copy(color = if (paused) MColors.Muted else MColors.Accent),
+            if (paused) "Paused" else "Recording ${sportLabel.lowercase()}",
+            style = MType.Small.copy(color = if (paused) MColors.Muted else MColors.Accent),
         )
     }
 }
 
 // ---- Guides: route, ghost and today's target --------------------------------------------------
 
+/** A quiet icon-and-text action under the sport row. */
 @Composable
-private fun GuideChips(guide: Guide, onPickRoute: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        GuideChip(
-            label = guide.route?.let { if (guide.ghost != null) "GHOST · ${it.name}" else "ROUTE · ${it.name}" } ?: "+ ROUTE",
-            active = guide.route != null,
-            onClick = onPickRoute,
-            onClear = if (guide.route != null) ({ TrackingManager.setRoute(null) }) else null,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        guide.target?.let { t ->
-            val amount = t.distanceM?.let { "${Format.km(it)} ${Format.distUnit}" } ?: "${t.minutes} min"
-            GuideChip(
-                label = "TARGET · $amount",
-                active = true,
-                onClick = {},
-                onClear = { TrackingManager.setTarget(null) },
-                modifier = Modifier.weight(1f, fill = false),
-            )
-        }
-    }
-}
-
-@Composable
-private fun GuideChip(label: String, active: Boolean, onClick: () -> Unit, onClear: (() -> Unit)?, modifier: Modifier = Modifier) {
+private fun GuideItem(icon: ImageVector, label: String, onClick: (() -> Unit)?, onClear: (() -> Unit)?, modifier: Modifier = Modifier, tint: Color = MColors.Muted) {
+    val color = if (onClear != null) MColors.Text else MColors.Muted
     Row(
         modifier
-            .height(36.dp)
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
-            .background(if (active) MColors.Accent.copy(alpha = 0.12f) else Color.Transparent)
-            .border(1.dp, if (active) MColors.Accent.copy(alpha = 0.6f) else MColors.Stroke, CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 14.dp, end = if (onClear != null) 4.dp else 14.dp),
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(icon, contentDescription = null, tint = if (onClear != null) MColors.Accent else tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
-            label.uppercase(),
-            style = MType.Label.copy(color = if (active) MColors.Accent else MColors.Text),
+            label,
+            style = MType.Body.copy(color = color, fontWeight = FontWeight.Bold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
@@ -781,12 +905,12 @@ private fun GuideChip(label: String, active: Boolean, onClick: () -> Unit, onCle
         if (onClear != null) {
             Box(
                 Modifier
-                    .size(28.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = "Remove", onClick = onClear),
+                    .clickable(role = Role.Button, onClick = onClear),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(MIcons.Close, contentDescription = "Remove", tint = MColors.Accent, modifier = Modifier.size(14.dp))
+                Icon(MIcons.Close, contentDescription = "Remove $label", tint = MColors.Muted, modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -809,13 +933,13 @@ private fun LiveGuide(state: TrackingState, guide: Guide, live: GuideLive) {
     if (fraction != null) {
         Row(Modifier.fillMaxWidth()) {
             Text(
-                if (reached) "TARGET REACHED · ${target.title.uppercase()}" else "TARGET · ${target.title.uppercase()}",
-                style = MType.Label.copy(color = MColors.Accent),
+                if (reached) "Target reached: ${target.title}" else "Target: ${target.title}",
+                style = MType.Small.copy(color = MColors.Accent),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text("${(fraction.coerceAtMost(1.0) * 100).toInt()}%", style = MType.Label.copy(color = MColors.Text))
+            Text("${(fraction.coerceAtMost(1.0) * 100).toInt()}%", style = MType.Small.copy(color = MColors.Text))
         }
         Spacer(Modifier.height(6.dp))
         Box(
@@ -837,13 +961,13 @@ private fun LiveGuide(state: TrackingState, guide: Guide, live: GuideLive) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         live.route?.let { r ->
             StatusPill(
-                if (live.offRoute) "OFF ROUTE · ${r.offRouteM.toInt()} M" else "${Format.km(r.remainingM)} ${Format.distUnit.uppercase()} TO GO",
+                if (live.offRoute) "Off route by ${r.offRouteM.toInt()} m" else "${Format.km(r.remainingM)} ${Format.distUnit} to go",
                 warn = live.offRoute,
             )
         }
         live.aheadSec?.let { s ->
             StatusPill(
-                if (s >= 0) "GHOST · ${Format.duration(s * 1000)} AHEAD" else "GHOST · ${Format.duration(-s * 1000)} BEHIND",
+                if (s >= 0) "${Format.duration(s * 1000)} ahead of your ghost" else "${Format.duration(-s * 1000)} behind your ghost",
                 warn = false,
                 good = s >= 0,
             )
@@ -855,7 +979,7 @@ private fun LiveGuide(state: TrackingState, guide: Guide, live: GuideLive) {
 private fun StatusPill(text: String, warn: Boolean, good: Boolean = false) {
     Text(
         text,
-        style = MType.Label.copy(color = if (warn) MColors.Bg else if (good) MColors.OnAccent else MColors.Text),
+        style = MType.Small.copy(color = if (warn) MColors.Bg else if (good) MColors.OnAccent else MColors.Text),
         maxLines = 1,
         modifier = Modifier
             .clip(CircleShape)
@@ -915,7 +1039,7 @@ private fun RoutePicker(
 // ---- Countdown ---------------------------------------------------------------------------------
 
 @Composable
-private fun CountdownOverlay(value: Int, sportLabel: String, onSkip: () -> Unit, onCancel: () -> Unit) {
+private fun CountdownOverlay(value: Int, onSkip: () -> Unit, onCancel: () -> Unit) {
     BackHandler(onBack = onCancel)
     Box(
         Modifier
@@ -930,7 +1054,7 @@ private fun CountdownOverlay(value: Int, sportLabel: String, onSkip: () -> Unit,
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("GET READY · ${sportLabel.uppercase()}", style = MType.Label.copy(color = MColors.Accent))
+            Text("Get ready", style = MType.Small.copy(color = MColors.Accent))
             Spacer(Modifier.height(12.dp))
             AnimatedContent(
                 targetState = value,
@@ -941,14 +1065,14 @@ private fun CountdownOverlay(value: Int, sportLabel: String, onSkip: () -> Unit,
                 label = "countdown",
             ) { n ->
                 Text(
-                    if (n > 0) "$n" else "GO",
+                    if (n > 0) "$n" else "Go",
                     style = MType.Hero.copy(fontSize = MType.Hero.fontSize * 2.2f, lineHeight = MType.Hero.lineHeight * 2.2f),
                 )
             }
         }
         Text(
-            "TAP TO START NOW",
-            style = MType.Label,
+            "Tap to start now",
+            style = MType.Small,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -987,7 +1111,7 @@ private fun LockOverlay(onUnlock: () -> Unit) {
         ) {
             Icon(MIcons.Lock, contentDescription = null, tint = MColors.Accent, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
-            Text("SCREEN LOCKED", style = MType.Label.copy(color = MColors.Text))
+            Text("Screen locked", style = MType.Small.copy(color = MColors.Text))
         }
         HoldButton(
             "Hold to unlock",

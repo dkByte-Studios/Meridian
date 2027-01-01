@@ -24,8 +24,8 @@ class ActivityDetailsTest {
     }
 
     @Test fun everyRatingHasAWord() {
-        (1..10).forEach { assertTrue(ActivityDetails.effortWord(it).isNotBlank()) }
-        assertEquals("All out", ActivityDetails.effortWord(10))
-        assertEquals("Very easy", ActivityDetails.effortWord(1))
+        // Ratings saved before the five steps still land on one, and each step maps back to itself.
+        (1..10).forEach { assertTrue(ActivityDetails.effortIndex(it) in ActivityDetails.EFFORTS.indices) }
+        ActivityDetails.EFFORTS.forEachIndexed { i, (_, rating) -> assertEquals(i, ActivityDetails.effortIndex(rating)) }
     }
 }

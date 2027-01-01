@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -29,7 +32,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.meridian.tracker.ui.theme.MColors
 import com.meridian.tracker.ui.theme.MType
 
@@ -52,14 +57,15 @@ fun MeridianNavBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = 
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .height(64.dp),
+                .heightIn(min = 68.dp)
+                .height(IntrinsicSize.Min),
         ) {
             Tab.entries.forEach { tab ->
                 NavItem(
                     label = tab.label,
                     icon = when (tab) {
                         Tab.RECORD -> MIcons.Record
-                        Tab.ACTIVITIES -> MIcons.Pulse
+                        Tab.ACTIVITIES -> MIcons.List
                         Tab.PLAN -> MIcons.Calendar
                         Tab.PROGRESS -> MIcons.Chart
                     },
@@ -80,12 +86,13 @@ private fun NavItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tint by animateColorAsState(if (selected) MColors.Accent else MColors.Muted, label = "navTint")
+    val tint by animateColorAsState(if (selected) MColors.OnPine else MColors.Muted, label = "navTint")
     val textColor by animateColorAsState(if (selected) MColors.Text else MColors.Muted, label = "navText")
     val indicator by animateFloatAsState(if (selected) 1f else 0f, label = "navIndicator")
     Box(
         modifier
             .fillMaxHeight()
+            .padding(vertical = 6.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -95,19 +102,17 @@ private fun NavItem(
             .semantics { this.selected = selected },
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .align(Alignment.TopCenter)
-                .width(28.dp)
-                .height(3.dp)
-                .alpha(indicator)
-                .clip(CircleShape)
-                .background(MColors.Accent)
-        )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.height(4.dp))
-            Text(label.uppercase(), style = MType.Label.copy(color = textColor, fontSize = MType.Label.fontSize * 0.92f))
+            Box(Modifier.size(width = 60.dp, height = 32.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize().alpha(indicator).clip(CircleShape).background(MColors.Pine))
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                label,
+                style = MType.Small.copy(color = textColor, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal),
+                maxLines = 1,
+            )
         }
     }
 }

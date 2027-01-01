@@ -8,7 +8,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class RouteShape(val label: String) { LOOP("Loop"), OUT_AND_BACK("Out & back") }
+enum class RouteShape(val label: String) { LOOP("Loop"), OUT_AND_BACK("Out and back") }
 
 /** Which paths the routing service may use. [path] is the profile's address on the service. */
 enum class RouteProfile(val label: String, val path: String, val maxDistanceM: Double) {

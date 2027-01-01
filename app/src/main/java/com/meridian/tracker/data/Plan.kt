@@ -254,7 +254,7 @@ object PlanGenerator {
 
     // ---- Progress ---------------------------------------------------------------------------
 
-    private fun countsFor(mode: PlanMode, sport: Sport) = when (mode) {
+    internal fun countsFor(mode: PlanMode, sport: Sport) = when (mode) {
         PlanMode.RUN -> sport.isRunning
         PlanMode.WALK, PlanMode.RUN_WALK -> sport.isWalking || sport.isRunning
     }
@@ -310,6 +310,20 @@ object PlanGenerator {
             }
         }
     }
+
+    /** Done and planned for [week], in metres or minutes depending on the plan's targets. [days] are the days as shown. */
+    fun weekTotals(plan: TrainingPlan, days: List<PlanDay>, week: Int, records: List<ActivityRecord>, zone: ZoneId = ZoneId.systemDefault()): Pair<Double, Double> {
+        val inWeek = days.filter { it.week == week }
+        if (inWeek.isEmpty()) return 0.0 to 0.0
+        val dates = inWeek.map { it.date }.toSet()
+        val done = records.filter { countsFor(plan.config.mode, it.sport) && Stats.localDate(it.startTimeMs, zone) in dates }
+        return if (plan.config.targetType == TargetType.TIME) done.sumOf { it.movingMs } / 60_000.0 to inWeek.filter { !it.isRest }.sumOf { it.minutes }.toDouble()
+        else done.sumOf { it.distanceM } to inWeek.filter { !it.isRest }.sumOf { it.distanceM }
+    }
+
+    /** The week [today] falls in: the first before the plan starts, the last once it's over. */
+    fun weekOf(days: List<PlanDay>, today: LocalDate): Int =
+        days.lastOrNull { !it.date.isAfter(today) }?.week ?: days.firstOrNull()?.week ?: 0
 
     fun completion(plan: TrainingPlan, status: Map<LocalDate, DayStatus>): Pair<Int, Int> {
         val sessions = plan.sessions

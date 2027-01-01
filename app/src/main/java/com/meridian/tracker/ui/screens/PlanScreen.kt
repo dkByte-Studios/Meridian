@@ -1,7 +1,6 @@
 package com.meridian.tracker.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,15 +10,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
@@ -32,6 +29,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -43,14 +41,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meridian.tracker.data.ActivityStore
 import com.meridian.tracker.data.DayStatus
@@ -59,8 +57,8 @@ import com.meridian.tracker.data.PlanConfig
 import com.meridian.tracker.data.PlanDay
 import com.meridian.tracker.data.PlanEdits
 import com.meridian.tracker.data.PlanGenerator
-import com.meridian.tracker.data.RouteIdea
 import com.meridian.tracker.data.PlanMode
+import com.meridian.tracker.data.RouteIdea
 import com.meridian.tracker.data.SessionKind
 import com.meridian.tracker.data.TargetType
 import com.meridian.tracker.data.TrainingPlan
@@ -68,7 +66,6 @@ import com.meridian.tracker.tracking.SessionTarget
 import com.meridian.tracker.tracking.Sport
 import com.meridian.tracker.tracking.TrackingManager
 import com.meridian.tracker.ui.Format
-import com.meridian.tracker.ui.components.CircleIconButton
 import com.meridian.tracker.ui.components.HorizontalHairline
 import com.meridian.tracker.ui.components.MIcons
 import com.meridian.tracker.ui.components.PillButton
@@ -92,7 +89,7 @@ import java.util.UUID
  * sessions), kept separate so you can follow either or both.
  */
 @Composable
-fun PlanScreen(onStartSession: () -> Unit, onSuggestRoute: (RouteIdea) -> Unit = {}) {
+fun PlanScreen(onStartSession: () -> Unit, onSuggestRoute: (RouteIdea) -> Unit = {}, onSetup: (Boolean) -> Unit = {}) {
     val plan by ExtrasStore.plan.collectAsStateWithLifecycle()
     val monthly by ExtrasStore.monthly.collectAsStateWithLifecycle()
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -101,18 +98,26 @@ fun PlanScreen(onStartSession: () -> Unit, onSuggestRoute: (RouteIdea) -> Unit =
     var tab by rememberSaveable { mutableIntStateOf(-1) }
     val selected = if (tab >= 0) tab else if (plan == null && monthly != null) 1 else 0
     val inSetup = if (selected == 0) editing else monthlySetup
+    // The setup has its own way on and back, so the tab bar steps aside.
+    DisposableEffect(inSetup) {
+        onSetup(inSetup)
+        onDispose { onSetup(false) }
+    }
+
+    // With a plan, its hill runs up behind the status bar and carries the title and tabs itself.
+    val onHill = !inSetup && (if (selected == 0) plan != null else monthly != null)
 
     Box(
         Modifier
             .fillMaxSize()
             .background(MColors.Bg)
-            .statusBarsPadding()
+            .then(if (onHill) Modifier else Modifier.statusBarsPadding())
     ) {
         Column(Modifier.fillMaxSize()) {
-            if (!inSetup) {
-                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)) {
-                    Text("Plan", style = MType.Title.copy(fontSize = MType.Title.fontSize * 1.15f), modifier = Modifier.padding(start = 8.dp, top = 8.dp))
-                    Spacer(Modifier.height(14.dp))
+            if (!inSetup && !onHill) {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+                    Text("Plan", style = MType.Title.copy(lineHeight = 34.sp), modifier = Modifier.padding(start = 8.dp))
+                    Spacer(Modifier.height(12.dp))
                     Segmented(listOf("Event", "Monthly"), selected, { tab = it }, Modifier.fillMaxWidth())
                 }
             }
@@ -129,13 +134,14 @@ fun PlanScreen(onStartSession: () -> Unit, onSuggestRoute: (RouteIdea) -> Unit =
                             onCreate = { ExtrasStore.setPlan(it); editing = false },
                         )
                         current == null -> PlanIntro(onCreate = { editing = true })
-                        else -> PlanView(current, onStartSession = onStartSession, onNewPlan = { editing = true })
+                        else -> PlanView(current, onTab = { tab = it }, onStartSession = onStartSession, onNewPlan = { editing = true })
                     }
                 } else {
                     MonthlyPlanTab(
                         plan = monthly,
                         eventPlan = current,
                         setup = monthlySetup,
+                        onTab = { tab = it },
                         onSetup = { monthlySetup = it },
                         onStartSession = onStartSession,
                         onSuggestRoute = onSuggestRoute,
@@ -159,7 +165,7 @@ private fun PlanIntro(onCreate: () -> Unit) {
             .padding(horizontal = 24.dp, vertical = 18.dp),
     ) {
         Spacer(Modifier.height(22.dp))
-        Text("Train for your\nnext event.", style = MType.Hero.copy(fontSize = MType.Hero.fontSize * 0.55f, lineHeight = MType.Hero.lineHeight * 0.6f))
+        Text("Train for your\nnext event.", style = MType.Title.copy(fontSize = 40.sp, lineHeight = 44.sp))
         Spacer(Modifier.height(16.dp))
         Text(
             "Pick your event and its date. Meridian builds a plan that grows gently week by week, " +
@@ -196,6 +202,8 @@ private fun PlanSetup(onCancel: () -> Unit, onCreate: (TrainingPlan) -> Unit) {
     val activities by ActivityStore.activities.collectAsStateWithLifecycle()
     val today = LocalDate.now()
 
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    var otherDistance by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("Fun Run") }
     var eventM by rememberSaveable { mutableDoubleStateOf(10_000.0) }
     var customKm by rememberSaveable { mutableStateOf("") }
@@ -242,154 +250,126 @@ private fun PlanSetup(onCancel: () -> Unit, onCreate: (TrainingPlan) -> Unit) {
     val valid = config.eventDate.isAfter(config.startDate.plusDays(6))
     val preview = remember(config) { if (valid) PlanGenerator.generate(config, "preview", 0L) else null }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+    SetupPage(
+        title = "New event plan",
+        step = step,
+        question = when (step) {
+            0 -> "What are you training for?"
+            1 -> "What does your week look like?"
+            else -> "How far can you go today?"
+        },
+        button = when (step) {
+            0 -> "Next: your week"
+            1 -> "Next: where you're starting"
+            else -> "Create plan"
+        },
+        enabled = valid,
+        onStep = { step = it },
+        onCancel = onCancel,
+        onCreate = { onCreate(PlanGenerator.generate(config, UUID.randomUUID().toString(), System.currentTimeMillis())) },
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CircleIconButton(MIcons.Back, "Cancel", onClick = onCancel)
-            Spacer(Modifier.width(14.dp))
-            Text("New plan", style = MType.Title)
-        }
-
-        PlanLabel("Event")
-        PlanField {
-            BasicTextField(
-                value = name,
-                onValueChange = { if (it.length <= 40) name = it },
-                textStyle = MType.Heading,
-                singleLine = true,
-                cursorBrush = SolidColor(MColors.Accent),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            EVENT_DISTANCES.forEach { (m, label) ->
-                PlanChip(label, selected = customKm.isBlank() && eventM == m, modifier = Modifier.weight(1f)) {
-                    eventM = m
-                    customKm = ""
+        when (step) {
+            0 -> {
+                LabeledField("Event name", name, { if (it.length <= 40) name = it })
+                PlanLabel("Distance")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EVENT_DISTANCES.forEach { (m, label) ->
+                        PlanChip(label, selected = customKm.isBlank() && eventM == m, modifier = Modifier.weight(1f)) {
+                            eventM = m
+                            customKm = ""
+                            otherDistance = false
+                        }
+                    }
                 }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        PlanField {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Other distance", style = MType.Body, modifier = Modifier.weight(1f))
-                BasicTextField(
-                    value = customKm,
-                    onValueChange = { v -> if (v.length <= 5 && v.all { it.isDigit() || it == '.' }) customKm = v },
-                    textStyle = MType.Number.copy(color = MColors.Text),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    cursorBrush = SolidColor(MColors.Accent),
-                    modifier = Modifier.width(64.dp),
-                )
-                Text(Format.distUnit, style = MType.Unit)
-            }
-        }
+                if (otherDistance) {
+                    Spacer(Modifier.height(10.dp))
+                    LabeledField(
+                        "Other distance", customKm,
+                        { v -> if (v.length <= 5 && v.all { it.isDigit() || it == '.' }) customKm = v },
+                        number = true, unit = Format.distUnit,
+                    )
+                } else TextLink("Other distance") { otherDistance = true }
 
-        PlanLabel("How you'll do it")
-        Segmented(PlanMode.entries.map { it.label }, mode.ordinal, { modeName = PlanMode.entries[it].name }, Modifier.fillMaxWidth())
-        Text(
-            when (mode) {
-                PlanMode.RUN -> "Running sessions with easy runs, a weekly long run, and some faster workouts."
-                PlanMode.WALK -> "Walking sessions: easy walks, brisk walks and a weekly long walk."
-                PlanMode.RUN_WALK -> "Run a little, walk the rest. The run bits grow as you get fitter. Great for fun runs."
-            },
-            style = MType.Body.copy(fontSize = MType.Body.fontSize * 0.88f),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-        )
-        Segmented(listOf("Distance targets", "Time targets"), if (targetName == TargetType.TIME.name) 1 else 0, {
-            targetName = if (it == 1) TargetType.TIME.name else TargetType.DISTANCE.name
-        }, Modifier.fillMaxWidth())
-
-        PlanLabel("Dates")
-        SectionCard(Modifier.fillMaxWidth()) {
-            Column {
-                PlanSettingRow("Start training", planDateLabel(config.startDate)) { pickStart = true }
-                HorizontalHairline()
-                PlanSettingRow("Event day", planDateLabel(config.eventDate)) { pickEvent = true }
-            }
-        }
-
-        PlanLabel("Your week")
-        Segmented(listOf("3 days", "4 days", "5 days", "6 days"), daysPerWeek - 3, { daysPerWeek = it + 3 }, Modifier.fillMaxWidth())
-        Spacer(Modifier.height(10.dp))
-        Text("Longest session on", style = MType.Body, modifier = Modifier.padding(horizontal = 8.dp))
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DayOfWeek.entries.forEach { d ->
-                PlanChip(d.getDisplayName(TextStyle.SHORT, Locale.getDefault()).take(3), selected = d.value == longDayValue, modifier = Modifier.weight(1f)) {
-                    longDayValue = d.value
-                }
-            }
-        }
-
-        PlanLabel("Where you're starting")
-        SectionCard(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Comfortable distance today", style = MType.Body.copy(color = MColors.Text))
-                    Text("The furthest you can go now without struggling.", style = MType.Body.copy(fontSize = MType.Body.fontSize * 0.85f))
-                }
-                CircleIconButton(MIcons.ChevronLeft, "Less", onClick = { currentLongM = (currentLongM - 500).coerceAtLeast(500.0) }, size = 40.dp)
-                Text(
-                    "${Format.dist1(currentLongM)} ${Format.distUnit}",
-                    style = MType.Number,
-                    modifier = Modifier.padding(horizontal = 10.dp),
-                )
-                CircleIconButton(MIcons.ChevronRight, "More", onClick = { currentLongM = (currentLongM + 500).coerceAtMost(40_000.0) }, size = 40.dp)
-            }
-        }
-
-        PlanLabel("Reminders")
-        SectionCard(Modifier.fillMaxWidth()) {
-            Column {
-                PlanSettingRow("Morning reminder", planTimeLabel(reminderMin)) { pickTime = true }
-                HorizontalHairline()
-                PlanSettingRow("Evening nudge at 7 PM", if (nudge) "On" else "Off", accent = nudge) { nudge = !nudge }
-            }
-        }
-
-        Spacer(Modifier.height(22.dp))
-        if (!valid) {
-            PlanNote("Pick an event day at least a week after you start.", warn = true)
-        } else if (preview != null) {
-            PlanNote(
-                "${preview.weeks} weeks · ${preview.sessions.size} sessions · longest before the event: " +
-                    "${Format.dist1(preview.longestM)} ${Format.distUnit}",
-                warn = false,
-            )
-            if (preview.compressed) {
+                Text("How you'll do it", style = MType.Heading.copy(fontSize = 17.sp), modifier = Modifier.padding(start = 8.dp, top = if (otherDistance) 20.dp else 4.dp, bottom = 10.dp))
+                val modes = listOf(PlanMode.RUN, PlanMode.RUN_WALK, PlanMode.WALK)
+                Segmented(modes.map { it.label }, modes.indexOf(mode), { modeName = modes[it].name }, Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 PlanNote(
-                    "That's a short runway for this distance (ideally ${PlanGenerator.minWeeks(effectiveEventM)}+ weeks). " +
-                        "The plan still works, but consider walking more of the event and taking it easy.",
-                    warn = true,
+                    when (mode) {
+                        PlanMode.RUN -> "Easy runs, a weekly long run and some faster workouts."
+                        PlanMode.WALK -> "Easy walks, brisk walks and a weekly long walk."
+                        PlanMode.RUN_WALK -> "Run a little, walk the rest. The run bits grow as you get fitter."
+                    },
+                    warn = false,
                 )
+
+                PlanLabel("Dates")
+                SectionCard(Modifier.fillMaxWidth()) {
+                    Column {
+                        PlanSettingRow("Start training", planDateLabel(config.startDate)) { pickStart = true }
+                        HorizontalHairline()
+                        PlanSettingRow("Event day", planDateLabel(config.eventDate), preview?.let { "${it.weeks} weeks of training" }.orEmpty()) { pickEvent = true }
+                    }
+                }
+                if (!valid) {
+                    Spacer(Modifier.height(10.dp))
+                    PlanNote("Pick an event day at least a week after you start.", warn = true)
+                }
+            }
+
+            1 -> {
+                PlanLabel("Sessions a week")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (3..6).forEach { n -> PlanChip("$n", selected = n == daysPerWeek, modifier = Modifier.weight(1f)) { daysPerWeek = n } }
+                }
+                PlanLabel("Longest session on")
+                DayChips(DayOfWeek.entries, { it.value == longDayValue }) { longDayValue = it.value }
+                PlanLabel("Count each session by")
+                Segmented(listOf("Distance", "Time"), if (targetName == TargetType.TIME.name) 1 else 0, {
+                    targetName = if (it == 1) TargetType.TIME.name else TargetType.DISTANCE.name
+                }, Modifier.fillMaxWidth())
+                PlanLabel("Reminders")
+                SectionCard(Modifier.fillMaxWidth()) {
+                    Column {
+                        PlanSettingRow("Morning reminder", planTimeLabel(reminderMin), "On days with a session") { pickTime = true }
+                        HorizontalHairline()
+                        ToggleRow("Evening nudge at 7 PM", "Only if you haven't gone yet", nudge) { nudge = it }
+                    }
+                }
+            }
+
+            else -> {
+                Text("The furthest you can comfortably cover now, without struggling.", style = MType.Body, modifier = Modifier.padding(horizontal = 8.dp))
+                Spacer(Modifier.height(12.dp))
+                Stepper(
+                    Format.dist1(currentLongM), Format.distUnit,
+                    onLess = { currentLongM = (currentLongM - 500).coerceAtLeast(500.0) },
+                    onMore = { currentLongM = (currentLongM + 500).coerceAtMost(40_000.0) },
+                )
+                if (preview != null) {
+                    Spacer(Modifier.height(24.dp))
+                    PlanGoal(config.name, config.eventDate.format(eventFmt), null, "")
+                    val n = preview.weeks
+                    EventTrail(List(n) { "Week ${it + 1} of $n" }, current = -1, selected = -1, onSelect = null, caption = "")
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SetupFact("$n", "", "weeks", Modifier.weight(0.8f))
+                        SetupFact("${preview.sessions.size}", "", "sessions", Modifier.weight(0.8f))
+                        SetupFact(Format.dist1(preview.longestM), Format.distUnit, "longest before the event", Modifier.weight(1.4f))
+                    }
+                    if (preview.compressed) {
+                        Spacer(Modifier.height(14.dp))
+                        PlanNote(
+                            "That's a short run-up for this distance. ${PlanGenerator.minWeeks(effectiveEventM)} weeks or more is better. " +
+                                "The plan still works, but walk more of the event and take it easy.",
+                            warn = true,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                PlanNote(HEALTH_NOTE, warn = false)
             }
         }
-        Spacer(Modifier.height(16.dp))
-        PillButton(
-            "Create plan",
-            icon = MIcons.Check,
-            filled = valid,
-            onClick = {
-                if (valid) onCreate(PlanGenerator.generate(config, UUID.randomUUID().toString(), System.currentTimeMillis()))
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "A general plan, not medical advice. If you're new to exercise or have health concerns, check with a doctor first. " +
-                "Skip a day whenever your body asks for it.",
-            style = MType.Body.copy(fontSize = MType.Body.fontSize * 0.82f, color = MColors.Faint),
-            modifier = Modifier.padding(horizontal = 8.dp),
-        )
-        Spacer(Modifier.height(28.dp))
     }
 
     if (pickStart) PlanDateDialog(config.startDate, { startDay = it.toEpochDay(); pickStart = false }, { pickStart = false })
@@ -403,7 +383,7 @@ private fun PlanSetup(onCancel: () -> Unit, onCreate: (TrainingPlan) -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PlanView(plan: TrainingPlan, onStartSession: () -> Unit, onNewPlan: () -> Unit) {
+private fun PlanView(plan: TrainingPlan, onTab: (Int) -> Unit, onStartSession: () -> Unit, onNewPlan: () -> Unit) {
     val activities by ActivityStore.activities.collectAsStateWithLifecycle()
     val today = LocalDate.now()
     val status = remember(plan, activities, today) { PlanGenerator.status(plan, activities, today) }
@@ -423,145 +403,75 @@ private fun PlanView(plan: TrainingPlan, onStartSession: () -> Unit, onNewPlan: 
         if (eventDone && total > 0 && done >= total * 0.8) ExtrasStore.markPlanCompleted(System.currentTimeMillis())
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+    val thisWeek = PlanGenerator.weekOf(days, today)
+    var week by rememberSaveable(plan.id, thisWeek) { mutableIntStateOf(thisWeek) }
+    val edits = plan.originals.size
+    val options = listOfNotNull(
+        PlanOption("Reminder, ${planTimeLabel(cfg.reminderHour * 60 + cfg.reminderMinute)}", MIcons.Calendar) { editTime = true },
+        if (edits > 0) PlanOption("Reset $edits edited ${if (edits == 1) "day" else "days"}", MIcons.Sync) { confirmResetAll = true } else null,
+        PlanOption("Delete plan", MIcons.Trash, danger = true) { confirmDelete = true },
+    )
+
+    PlanPage(
+        hero = {
+            val day = days.firstOrNull { it.date == today }
+            val edit = { editingDay = today.toEpochDay() }
+            when {
+                day == null && daysLeft < 0 -> PlanHero(0, onTab, options, "Finished", cfg.name, null, "$done of $total sessions done.") {
+                    HeroStart("Plan your next event", MIcons.Plus, onNewPlan)
+                }
+                day == null -> PlanHero(0, onTab, options, "Starts ${planDateLabel(cfg.startDate)}", cfg.name, null, "Your first session will show here.")
+                day.isRest -> PlanHero(0, onTab, options, todayLabel(today), day.title, null, day.detail) {
+                    if (PlanEdits.canEdit(plan, today, today)) HeroOutline("Add a session", MIcons.Plus, edit)
+                }
+                status[today] == DayStatus.DONE -> PlanHero(0, onTab, options, "Today's session is done", day.title, amount(cfg.targetType, day.distanceM, day.minutes), "Nice work. Anything more is a bonus.")
+                else -> PlanHero(0, onTab, options, todayLabel(today), day.title, amount(cfg.targetType, day.distanceM, day.minutes), day.detail) {
+                    HeroStart("Start ${cfg.mode.label.lowercase()}", MIcons.Play) {
+                        TrackingManager.setSport(if (cfg.mode == PlanMode.RUN) Sport.RUN else Sport.WALK)
+                        TrackingManager.setTarget(SessionTarget.of(day.title, day.detail, day.distanceM, day.minutes, cfg.targetType))
+                        onStartSession()
+                    }
+                    if (PlanEdits.canEdit(plan, today, today)) HeroRound(MIcons.Edit, "Change today's session", edit)
+                }
+            }
+        },
     ) {
-        Spacer(Modifier.height(4.dp))
+        PlanGoal(
+            title = cfg.name,
+            text = "${Format.dist1(cfg.eventDistanceM).removeSuffix(".0")} ${Format.distUnit} on ${cfg.eventDate.format(eventFmt)}",
+            value = when {
+                daysLeft > 0 -> "$daysLeft"
+                daysLeft == 0L -> "Today"
+                else -> null
+            },
+            unit = if (daysLeft == 1L) "day to go" else if (daysLeft > 0) "days to go" else "",
+        )
+        EventTrail(
+            weeks = days.groupBy { it.week }.toSortedMap().map { (w, list) ->
+                val sessions = list.filter { !it.isRest }
+                "Week ${w + 1}, ${sessions.count { status[it.date] == DayStatus.DONE }} of ${sessions.size} sessions done"
+            },
+            current = if (daysLeft < 0) Int.MAX_VALUE else if (today.isBefore(cfg.startDate)) -1 else thisWeek,
+            selected = week,
+            onSelect = { week = it },
+            caption = "$done of $total sessions done",
+        )
 
-        // Hero
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(26.dp))
-                .background(MColors.Accent)
-                .padding(22.dp)
-        ) {
-            Text(
-                "${cfg.mode.label.uppercase()} · ${Format.dist1(cfg.eventDistanceM)} ${Format.distUnit.uppercase()} · ${planDateLabel(cfg.eventDate).uppercase()}",
-                style = MType.Label.copy(color = MColors.OnAccent.copy(alpha = 0.75f)),
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(cfg.name, style = MType.Title.copy(color = MColors.OnAccent), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(18.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    when {
-                        daysLeft > 0 -> "$daysLeft"
-                        daysLeft == 0L -> "Today"
-                        else -> "Done"
-                    },
-                    style = MType.Hero.copy(color = MColors.OnAccent, fontSize = MType.Hero.fontSize * 0.8f, lineHeight = MType.Hero.lineHeight * 0.8f),
-                )
-                if (daysLeft > 0) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (daysLeft == 1L) "day to go" else "days to go", style = MType.Unit.copy(color = MColors.OnAccent), modifier = Modifier.padding(bottom = 10.dp))
+        val weekDays = days.filter { it.week == week }
+        val (weekDone, weekPlanned) = remember(plan, days, week, activities) { PlanGenerator.weekTotals(plan, days, week, activities) }
+        PlanSection(
+            "Week ${week + 1}" + if (weekDays.any { it.detail.contains("Recovery week") }) ", lighter" else "",
+            doneOf(cfg.targetType, weekDone, weekPlanned),
+        )
+        SectionCard(Modifier.fillMaxWidth()) {
+            Column {
+                weekDays.forEachIndexed { i, d ->
+                    if (i > 0) HorizontalHairline()
+                    val st = status[d.date] ?: DayStatus.UPCOMING
+                    val canEdit = PlanEdits.canEdit(plan, d.date, today) && st != DayStatus.DONE
+                    DayRow(plan, d, st, isToday = d.date == today, onClick = if (canEdit) ({ editingDay = d.date.toEpochDay() }) else null)
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(CircleShape)
-                    .background(MColors.OnAccent.copy(alpha = 0.15f))
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(if (total > 0) (done.toFloat() / total).coerceIn(0.02f, 1f) else 0.02f)
-                        .height(8.dp)
-                        .background(MColors.OnAccent)
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Text("$done OF $total SESSIONS DONE", style = MType.Label.copy(color = MColors.OnAccent.copy(alpha = 0.8f)))
-        }
-
-        // Today
-        val todayDay = days.firstOrNull { it.date == today }
-        if (todayDay != null) {
-            Spacer(Modifier.height(14.dp))
-            SectionCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp)) {
-                    Text("TODAY", style = MType.Label.copy(color = MColors.Accent))
-                    Spacer(Modifier.height(6.dp))
-                    Text(todayDay.title, style = MType.Title)
-                    if (!todayDay.isRest) {
-                        Text(targetLabel(plan, todayDay), style = MType.Number.copy(fontSize = MType.Number.fontSize * 1.3f))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(todayDay.detail, style = MType.Body)
-                    if (!todayDay.isRest) {
-                        Spacer(Modifier.height(16.dp))
-                        if (status[today] == DayStatus.DONE) {
-                            Text("DONE. NICE WORK.", style = MType.Label.copy(color = MColors.Accent))
-                        } else {
-                            PillButton(
-                                "Start today's session",
-                                icon = MIcons.Record,
-                                onClick = {
-                                    TrackingManager.setSport(if (cfg.mode == PlanMode.RUN) Sport.RUN else Sport.WALK)
-                                    TrackingManager.setTarget(
-                                        SessionTarget(
-                                            title = todayDay.title,
-                                            distanceM = if (cfg.targetType == TargetType.DISTANCE) todayDay.distanceM else null,
-                                            minutes = if (cfg.targetType == TargetType.TIME) todayDay.minutes else null,
-                                        )
-                                    )
-                                    onStartSession()
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Weeks
-        days.groupBy { it.week }.forEach { (week, weekDays) ->
-            val first = weekDays.first().date
-            val isPast = weekDays.last().date.isBefore(today)
-            Text(
-                "WEEK ${week + 1} · ${planDateShort(first).uppercase()}" + if (weekDays.any { it.detail.contains("Recovery week") }) " · LIGHTER WEEK" else "",
-                style = MType.Label,
-                modifier = Modifier.padding(start = 8.dp, top = 26.dp, bottom = 10.dp),
-            )
-            SectionCard(Modifier.fillMaxWidth().alpha(if (isPast) 0.75f else 1f)) {
-                Column {
-                    weekDays.forEachIndexed { i, d ->
-                        if (i > 0) HorizontalHairline()
-                        val st = status[d.date] ?: DayStatus.UPCOMING
-                        val canEdit = PlanEdits.canEdit(plan, d.date, today) && st != DayStatus.DONE
-                        DayRow(
-                            plan, d, st, isToday = d.date == today,
-                            onClick = if (canEdit) ({ editingDay = d.date.toEpochDay() }) else null,
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(24.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton("Reminder ${planTimeLabel(cfg.reminderHour * 60 + cfg.reminderMinute)}", onClick = { editTime = true }, filled = false, modifier = Modifier.weight(1f), height = 52.dp)
-            PillButton("Delete plan", onClick = { confirmDelete = true }, filled = false, modifier = Modifier.weight(1f), height = 52.dp)
-        }
-        if (plan.originals.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            PillButton(
-                "Reset ${plan.originals.size} edited ${if (plan.originals.size == 1) "day" else "days"}",
-                onClick = { confirmResetAll = true },
-                filled = false,
-                modifier = Modifier.fillMaxWidth(),
-                height = 52.dp,
-            )
-        }
-        if (daysLeft < 0) {
-            Spacer(Modifier.height(10.dp))
-            PillButton("Plan your next event", onClick = onNewPlan, modifier = Modifier.fillMaxWidth())
         }
         Spacer(Modifier.height(28.dp))
     }
@@ -586,6 +496,7 @@ private fun PlanView(plan: TrainingPlan, onStartSession: () -> Unit, onNewPlan: 
                 isRest = editDay.isRest,
                 edited = editDay.edited,
                 byTime = byTime,
+                planned = plan.originals[editDate]?.takeIf { !it.isRest }?.let { if (byTime) it.minutes.toDouble() else it.distanceM },
                 sports = emptyList(),
                 sportKey = null,
                 kinds = { kinds.map { EditChoice(it.name, PlanEdits.label(it, cfg.mode)) } },
@@ -651,59 +562,48 @@ private fun PlanView(plan: TrainingPlan, onStartSession: () -> Unit, onNewPlan: 
 
 @Composable
 private fun DayRow(plan: TrainingPlan, day: PlanDay, status: DayStatus, isToday: Boolean, onClick: (() -> Unit)? = null) {
+    val race = day.kind == SessionKind.RACE
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (isToday) MColors.Accent.copy(alpha = 0.08f) else Color.Transparent)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = "Edit this day", onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .heightIn(min = if (day.isRest) 48.dp else 54.dp)
+            .background(if (isToday) MColors.Surface2 else Color.Transparent)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = "Change this day", onClick = onClick) else Modifier.semantics(mergeDescendants = true) {})
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.width(46.dp)) {
-            Text(day.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).uppercase(), style = MType.Label)
-            Text("${day.date.dayOfMonth}", style = MType.Number.copy(color = if (isToday) MColors.Accent else MColors.Text))
+        Row(Modifier.widthIn(min = with(LocalDensity.current) { 70.sp.toDp() })) {
+            val color = if (isToday) MColors.Text else MColors.Muted
+            Text(day.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) + " ", style = MType.Body.copy(color = color), modifier = Modifier.alignByBaseline())
+            Text("${day.date.dayOfMonth}", style = MType.Figure.copy(color = color), modifier = Modifier.alignByBaseline())
         }
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
             Text(
                 day.title,
-                style = MType.Body.copy(color = if (day.isRest) MColors.Muted else MColors.Text),
-                maxLines = 1,
+                style = if (day.isRest) MType.Body else MType.Body.copy(color = MColors.Text, fontWeight = FontWeight.Bold, fontSize = 16.sp),
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!day.isRest) {
-                Text(targetLabel(plan, day) + if (day.edited) " · EDITED" else "", style = MType.Label)
-            } else if (day.edited) {
-                Text("EDITED", style = MType.Label)
+            if (day.edited) Text("Edited", style = MType.Small.copy(fontSize = 13.sp))
+        }
+        if (!day.isRest) {
+            val (n, unit) = amount(plan.config.targetType, day.distanceM, day.minutes)
+            Row {
+                Text(n, style = if (unit.isEmpty()) MType.Number.copy(fontSize = 16.sp) else MType.Figure, modifier = Modifier.alignByBaseline())
+                if (unit.isNotEmpty()) Text(" $unit", style = MType.Small.copy(color = MColors.Text), modifier = Modifier.alignByBaseline())
             }
         }
-        StatusMark(status, day.kind == SessionKind.RACE)
-        if (onClick != null) {
-            Spacer(Modifier.width(10.dp))
-            Icon(MIcons.Edit, contentDescription = "Edit", tint = MColors.Faint, modifier = Modifier.size(16.dp))
+        Box(Modifier.widthIn(min = 64.dp).padding(start = 10.dp), contentAlignment = Alignment.CenterEnd) {
+            val word = MType.Small.copy(fontWeight = FontWeight.Bold)
+            when {
+                status == DayStatus.DONE -> Icon(MIcons.Check, contentDescription = "Done", tint = MColors.Chart, modifier = Modifier.size(20.dp))
+                status == DayStatus.PARTIAL -> Text("Part done", style = word)
+                status == DayStatus.MISSED -> Text("Missed", style = word.copy(color = MColors.Danger))
+                isToday -> Text("Today", style = word.copy(color = MColors.Text))
+                race -> Icon(MIcons.Flag, contentDescription = "Event day", tint = MColors.Accent, modifier = Modifier.size(20.dp))
+                onClick != null -> Icon(MIcons.ChevronRight, contentDescription = null, tint = MColors.Faint, modifier = Modifier.size(18.dp))
+            }
         }
-    }
-}
-
-@Composable
-private fun StatusMark(status: DayStatus, race: Boolean) {
-    val (text, color, bg) = when (status) {
-        DayStatus.DONE -> Triple("DONE", MColors.OnAccent, MColors.Accent)
-        DayStatus.PARTIAL -> Triple("PART", MColors.Text, MColors.Surface2)
-        DayStatus.MISSED -> Triple("MISSED", MColors.Danger, Color.Transparent)
-        DayStatus.TODAY -> Triple("TODAY", MColors.Accent, Color.Transparent)
-        DayStatus.UPCOMING -> if (race) Triple("EVENT", MColors.Accent, Color.Transparent) else Triple("", MColors.Faint, Color.Transparent)
-        DayStatus.REST -> Triple("REST", MColors.Faint, Color.Transparent)
-        DayStatus.MOVED -> Triple("MOVED", MColors.Faint, Color.Transparent)
-    }
-    if (text.isNotEmpty()) {
-        Text(
-            text,
-            style = MType.Label.copy(color = color),
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(bg)
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-        )
     }
 }
 
@@ -711,66 +611,18 @@ private fun StatusMark(status: DayStatus, race: Boolean) {
 // Pieces
 // =================================================================================================
 
-private fun targetLabel(plan: TrainingPlan, day: PlanDay): String =
-    if (plan.config.targetType == TargetType.TIME) "${day.minutes} min" else "${Format.km(day.distanceM)} ${Format.distUnit}"
+internal const val HEALTH_NOTE = "A general plan, not medical advice. If you're new to exercise or have health concerns, check with a doctor first. " +
+    "Skip a day whenever your body asks for it."
 
 @Composable
-internal fun PlanLabel(text: String) {
-    Text(text.uppercase(), style = MType.Label, modifier = Modifier.padding(start = 8.dp, top = 24.dp, bottom = 10.dp))
-}
-
-@Composable
-internal fun PlanField(content: @Composable () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MColors.Surface)
-            .border(1.dp, MColors.Hairline, RoundedCornerShape(16.dp))
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-    ) { content() }
-}
-
-@Composable
-internal fun PlanChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier
-            .height(40.dp)
-            .clip(CircleShape)
-            .background(if (selected) MColors.Accent else MColors.Surface)
-            .border(1.dp, if (selected) MColors.Accent else MColors.Stroke, CircleShape)
-            .clickable(role = Role.RadioButton, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, style = MType.Label.copy(color = if (selected) MColors.OnAccent else MColors.Text), maxLines = 1)
+private fun SetupFact(value: String, unit: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Row {
+            Text(value, style = MType.Figure.copy(fontSize = 24.sp, lineHeight = 30.sp), modifier = Modifier.alignByBaseline())
+            if (unit.isNotEmpty()) Text(" $unit", style = MType.Unit.copy(color = MColors.Text), modifier = Modifier.alignByBaseline())
+        }
+        Text(label, style = MType.Small)
     }
-}
-
-@Composable
-internal fun PlanSettingRow(title: String, value: String, accent: Boolean = true, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, style = MType.Body.copy(color = MColors.Text), modifier = Modifier.weight(1f))
-        Text(value, style = MType.Number.copy(color = if (accent) MColors.Accent else MColors.Muted))
-    }
-}
-
-@Composable
-internal fun PlanNote(text: String, warn: Boolean) {
-    Text(
-        text,
-        style = MType.Body.copy(fontSize = MType.Body.fontSize * 0.9f, color = if (warn) MColors.Danger else MColors.Text),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (warn) MColors.Danger.copy(alpha = 0.1f) else MColors.Surface)
-            .padding(14.dp),
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -807,6 +659,7 @@ internal fun PlanTimeDialog(initialMinutes: Int, onPick: (Int) -> Unit, onDismis
 }
 
 private val dateFmt = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())
+private val eventFmt = DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.getDefault())
 private val shortFmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
 private val timeFmt = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
 internal fun planDateLabel(d: LocalDate) = d.format(dateFmt)

@@ -58,14 +58,14 @@ fun PrivacyZonesCard() {
     SectionCard(Modifier.fillMaxWidth()) {
         Column {
             zones.forEach { z ->
-                LinkRow(z.name, "Hides ${z.radiusM.roundToInt()} m around it · tap to remove") { removing = z }
+                LinkRow(z.name, "Hides ${z.radiusM.roundToInt()} m around it. Tap to remove.") { removing = z }
                 HorizontalHairline()
             }
             LinkRow(
                 "Add a privacy zone",
                 if (zones.isEmpty()) "Hide your home or work from shared routes and exported files."
                 else "${zones.size} of ${PrivacyZones.MAX_ZONES} used",
-                badge = if (zones.size < PrivacyZones.MAX_ZONES) "ADD" else null,
+                badge = if (zones.size < PrivacyZones.MAX_ZONES) "Add" else null,
                 enabled = zones.size < PrivacyZones.MAX_ZONES,
             ) { adding = true }
         }
@@ -141,7 +141,7 @@ private fun AddZoneDialog(onDismiss: () -> Unit) {
                     )
                 }
                 Spacer(Modifier.height(14.dp))
-                Text("RADIUS", style = MType.Label)
+                Text("Size", style = MType.Small)
                 Spacer(Modifier.height(8.dp))
                 Segmented(
                     options = PrivacyZones.RADII_M.map { if (it >= 1000) "${(it / 1000).roundToInt()} km" else "${it.roundToInt()} m" },

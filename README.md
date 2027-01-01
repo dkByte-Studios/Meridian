@@ -20,6 +20,8 @@ Meridian tracks your activities and helps you train. It works without an account
 - Follow a route you drew, with the distance to go and an alert if you leave it.
 - Race your ghost: see your earlier effort on the same route as a dot on the map.
 - See today's plan target as a progress bar while you move.
+- Guided workouts: run-walk, intervals, tempo and hill sessions from your plan count down step by step, with a buzz at each change.
+- Spoken updates each kilometre or mile, at each workout step, and for alerts. They use the phone's own voice and work offline.
 - Get a recording back if your phone closes the app by accident.
 
 **Heart rate, watches and steps**

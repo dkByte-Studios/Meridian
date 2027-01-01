@@ -10,15 +10,20 @@ import com.meridian.tracker.data.io.ParsedTrack
 import com.meridian.tracker.data.io.RecordBuilder
 import com.meridian.tracker.data.io.StravaCsv
 import com.meridian.tracker.data.io.TrackFormats
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.FilterInputStream
@@ -38,6 +43,9 @@ data class ImportStatus(
     val result: String? = null,
 )
 
+/** What a restore did: how many activities were added, and how many in the file couldn't be read. */
+data class RestoreResult(val added: Int, val unreadable: Int)
+
 /**
  * Moving data in and out: Strava archives and GPX/TCX/FIT files in, GPX files out, and
  * backups to a file of your choosing (Google Drive included) with optional automatic updates.
@@ -46,7 +54,12 @@ object DataTransfer {
 
     private const val TAG = "DataTransfer"
     private const val BACKUP_MANIFEST = "meridian-backup.json"
+    /** Activities written at a time, so a long history never sits in memory all at once. */
+    private const val BATCH = 25
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** One backup or restore at a time, so two never touch the same file together. */
+    private val backupLock = Mutex()
 
     private val _importStatus = MutableStateFlow(ImportStatus())
     val importStatus: StateFlow<ImportStatus> = _importStatus.asStateFlow()
@@ -64,10 +77,19 @@ object DataTransfer {
         var skipped = 0
     }
 
-    /** Imports Strava export ZIPs and/or individual GPX, TCX and FIT files (optionally .gz). */
-    suspend fun import(context: Context, uris: List<Uri>) = withContext(Dispatchers.IO) {
-        if (_importStatus.value.running) return@withContext
+    /**
+     * Imports Strava export ZIPs and/or individual GPX, TCX and FIT files (optionally .gz).
+     * Keeps going when you leave the screen; follow it with [importStatus].
+     */
+    fun startImport(context: Context, uris: List<Uri>) {
+        val app = context.applicationContext
+        scope.launch { import(app, uris) }
+    }
+
+    private suspend fun import(context: Context, uris: List<Uri>) {
+        if (_importStatus.value.running) return
         _importStatus.value = ImportStatus(running = true)
+        ActivityStore.ready() // or nothing would be recognised as a duplicate
         val counts = Counts()
         val existing = ActivityStore.activities.value.map { it.startTimeMs }.toMutableList()
         val pending = ArrayList<ActivityRecord>()
@@ -86,7 +108,7 @@ object DataTransfer {
             existing.add(record.startTimeMs)
             pending.add(record)
             counts.imported++
-            if (pending.size >= 25) {
+            if (pending.size >= BATCH) {
                 ActivityStore.saveAll(pending.toList())
                 pending.clear()
             }
@@ -114,10 +136,10 @@ object DataTransfer {
             )
         } catch (e: Exception) {
             Log.w(TAG, "Import failed", e)
-            ActivityStore.saveAll(pending.toList())
+            val lost = if (runCatching { ActivityStore.saveAll(pending.toList()) }.isSuccess) 0 else pending.size
             _importStatus.value = ImportStatus(
                 running = false,
-                result = "Import stopped: ${e.message ?: "unreadable file"}. ${counts.imported} imported.",
+                result = "Import stopped: ${e.message ?: "unreadable file"}. ${counts.imported - lost} imported.",
             )
         }
     }
@@ -272,22 +294,27 @@ object DataTransfer {
      * Writes a complete backup (every activity, full detail, photos and videos) as a ZIP.
      * The ZIP is built and checked in the cache first, so a failure while building it never
      * touches the previous backup. [includeVideos] is off for automatic backups, which rewrite
-     * the whole file after every activity.
+     * the whole file after every activity. Once started it always finishes, because stopping
+     * half-way would leave a broken file.
      */
-    suspend fun writeBackup(context: Context, uri: Uri, includeVideos: Boolean = true): Int = withContext(Dispatchers.IO) {
-        val all = ActivityStore.activities.value
-        val tmp = java.io.File(context.cacheDir, "backup-${System.nanoTime()}.zip")
-        try {
-            tmp.outputStream().buffered().use { out -> buildBackupZip(out, all, includeVideos) }
-            verifyBackup(tmp, all.size)
-            openForWrite(context, uri).use { out -> tmp.inputStream().use { it.copyTo(out) } }
-        } finally {
-            tmp.delete()
+    suspend fun writeBackup(context: Context, uri: Uri, includeVideos: Boolean = true): Int = backupLock.withLock {
+        withContext(NonCancellable + Dispatchers.IO) {
+            // Right after launch the list is still empty; backing that up would wipe a good backup.
+            ActivityStore.ready()
+            val files = ActivityStore.files()
+            val tmp = java.io.File(context.cacheDir, "backup-${System.nanoTime()}.zip")
+            try {
+                tmp.outputStream().buffered().use { out -> buildBackupZip(out, files, ActivityStore.activities.value, includeVideos) }
+                verifyBackup(tmp, files.size)
+                openForWrite(context, uri).use { out -> tmp.inputStream().use { it.copyTo(out) } }
+            } finally {
+                tmp.delete()
+            }
+            files.size
         }
-        all.size
     }
 
-    private fun buildBackupZip(out: OutputStream, all: List<ActivityRecord>, includeVideos: Boolean) {
+    private fun buildBackupZip(out: OutputStream, files: List<java.io.File>, all: List<ActivityRecord>, includeVideos: Boolean) {
         ZipOutputStream(out).use { zip ->
             zip.putNextEntry(ZipEntry(BACKUP_MANIFEST))
             zip.write(
@@ -295,13 +322,13 @@ object DataTransfer {
                     .put("format", "meridian-backup")
                     .put("version", 2)
                     .put("created", System.currentTimeMillis())
-                    .put("count", all.size)
+                    .put("count", files.size)
                     .toString().toByteArray()
             )
             zip.closeEntry()
-            all.forEach { r ->
-                zip.putNextEntry(ZipEntry("activities/${r.id}.json"))
-                zip.write(ActivityStore.encode(r).toByteArray())
+            files.forEach { file ->
+                zip.putNextEntry(ZipEntry("activities/${file.name}"))
+                file.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
             // Photos and videos (already compressed, so stored as they are).
@@ -334,39 +361,83 @@ object DataTransfer {
         }
     }
 
-    /** Restores a Meridian backup. Activities already on the phone are kept. Returns how many were added. */
-    suspend fun restore(context: Context, uri: Uri): Int = withContext(Dispatchers.IO) {
-        val have = ActivityStore.activities.value.map { it.id }.toSet()
-        val restored = ArrayList<ActivityRecord>()
-        val extras = HashMap<String, String>()
-        var sawManifest = false
-        context.contentResolver.openInputStream(uri)?.use { raw ->
-            ZipInputStream(raw.buffered()).use { zip ->
-                var entry: ZipEntry? = zip.nextEntry
-                while (entry != null) {
-                    if (entry.name == BACKUP_MANIFEST) sawManifest = true
-                    if (entry.name.startsWith("activities/") && entry.name.endsWith(".json")) {
-                        runCatching { ActivityStore.decode(zip.readBytes().toString(Charsets.UTF_8)) }
-                            .getOrNull()
-                            ?.takeIf { it.id !in have }
-                            ?.let { restored.add(it) }
-                    } else if (entry.name.startsWith("media/")) {
-                        // media/<folder>/<activity id>/<file>
-                        val parts = entry.name.split('/')
-                        if (parts.size == 4 && !entry.isDirectory) {
-                            ActivityMedia.restoreFile(parts[2], parts[3], NonClosing(zip))
-                        }
-                    } else if (entry.name.startsWith("${ExtrasStore.DIR}/")) {
-                        extras[entry.name.substringAfter('/')] = zip.readBytes().toString(Charsets.UTF_8)
-                    }
-                    entry = zip.nextEntry
+    /**
+     * Restores a Meridian backup. Activities already on the phone are kept. Keeps going when you
+     * leave the screen.
+     */
+    suspend fun restore(context: Context, uri: Uri): RestoreResult {
+        val app = context.applicationContext
+        fun open() = app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("Can't open that file")
+        return scope.async {
+            // Held throughout: saving a batch triggers an automatic backup, which may well go to
+            // the very file being read here.
+            backupLock.withLock {
+                ActivityStore.ready()
+                val expected = open().use { backupCount(it) } ?: throw IllegalArgumentException("That file isn't a Meridian backup")
+                val have = ActivityStore.activities.value.map { it.id }.toSet()
+                val extras = HashMap<String, String>()
+                val result = open().use { readBackup(it, expected, have, extras, ActivityStore::saveAll) }
+                if (extras.isNotEmpty()) withContext(Dispatchers.Main) { ExtrasStore.importFiles(extras) }
+                result
+            }
+        }.await()
+    }
+
+    /** How many activities a backup says it holds, or null when it isn't a Meridian backup. */
+    internal fun backupCount(input: InputStream): Int? {
+        val zip = ZipInputStream(input.buffered())
+        while (true) {
+            val entry = zip.nextEntry ?: return null
+            if (entry.name == BACKUP_MANIFEST) return JSONObject(zip.readBytes().toString(Charsets.UTF_8)).optInt("count")
+        }
+    }
+
+    /**
+     * Reads a backup a few activities at a time, handing each batch to [save]. What can't be read
+     * (damaged, too big for memory, or cut off) is counted instead of quietly skipped.
+     */
+    internal suspend fun readBackup(
+        input: InputStream,
+        expected: Int,
+        have: Set<String>,
+        extras: MutableMap<String, String>,
+        save: suspend (List<ActivityRecord>) -> Unit,
+    ): RestoreResult {
+        val batch = ArrayList<ActivityRecord>()
+        var added = 0
+        var readable = 0
+        var damaged = 0
+        suspend fun flush() {
+            save(batch.toList())
+            added += batch.size
+            batch.clear()
+        }
+        val zip = ZipInputStream(input.buffered())
+        while (true) {
+            // A backup that was cut off ends here; everything before it is still good.
+            val entry = try { zip.nextEntry } catch (e: java.io.IOException) { null } ?: break
+            if (entry.name.startsWith("activities/") && entry.name.endsWith(".json")) {
+                val record = runCatching { ActivityStore.decode(zip.readBytes().toString(Charsets.UTF_8)) }.getOrNull()
+                if (record == null) {
+                    damaged++
+                } else {
+                    readable++
+                    if (record.id !in have) batch.add(record)
+                    if (batch.size >= BATCH) flush()
                 }
+            } else if (entry.name.startsWith("media/")) {
+                // media/<folder>/<activity id>/<file>
+                val parts = entry.name.split('/')
+                if (parts.size == 4 && !entry.isDirectory) {
+                    ActivityMedia.restoreFile(parts[2], parts[3], NonClosing(zip))
+                }
+            } else if (entry.name.startsWith("${ExtrasStore.DIR}/")) {
+                runCatching { zip.readBytes().toString(Charsets.UTF_8) }
+                    .onSuccess { extras[entry.name.substringAfter('/')] = it }
             }
         }
-        if (!sawManifest) throw IllegalArgumentException("That file isn't a Meridian backup")
-        ActivityStore.saveAll(restored)
-        if (extras.isNotEmpty()) withContext(Dispatchers.Main) { ExtrasStore.importFiles(extras) }
-        restored.size
+        if (batch.isNotEmpty()) flush()
+        return RestoreResult(added, maxOf(damaged, expected - readable))
     }
 
     // ---- Automatic backup to the chosen file --------------------------------------------------
@@ -389,6 +460,8 @@ object DataTransfer {
         Prefs.setLastBackup(System.currentTimeMillis())
         _backupError.value = null
         true
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: SecurityException) {
         // Access to the file was lost (e.g. it was deleted, or this is a new phone).
         Prefs.setAutoBackupUri(null)

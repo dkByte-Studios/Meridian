@@ -38,7 +38,7 @@ object ActivityEditing {
      * Measures [points] the same way a recording or an import does. A change of [TrackPoint.segment]
      * (a pause in the app) or a long gap breaks the line, so nothing is counted across it.
      */
-    fun measure(points: List<TrackPoint>, sport: Sport, recorded: Boolean): Measured {
+    fun measure(points: List<TrackPoint>, sport: Sport, recorded: Boolean, unitM: Double = 1000.0): Measured {
         val movingFactor = if (recorded) 1.0 else 0.5
         val elevation = if (recorded) ElevationTracker(alpha = 1.0, thresholdM = 3.0) else ElevationTracker(alpha = 0.5, thresholdM = 3.0)
         var distance = 0.0
@@ -60,8 +60,8 @@ object ActivityEditing {
                         val addedMoving = if (speed >= sport.movingSpeed * movingFactor) dt else 0L
                         distance += d
                         moving += addedMoving
-                        while (distance >= (splits.size + 1) * 1000.0) {
-                            val boundary = (splits.size + 1) * 1000.0
+                        while (distance >= (splits.size + 1) * unitM) {
+                            val boundary = (splits.size + 1) * unitM
                             val f = if (d > 0) ((boundary - prevDistance) / d).coerceIn(0.0, 1.0) else 1.0
                             val at = prevMoving + (addedMoving * f).toLong()
                             splits.add(at - lastSplitMoving)
@@ -76,10 +76,23 @@ object ActivityEditing {
             distanceM = distance,
             movingMs = moving,
             splitsMs = splits,
-            partialSplitM = distance - splits.size * 1000.0,
+            partialSplitM = distance - splits.size * unitM,
             partialSplitMs = moving - lastSplitMoving,
             gainM = if (sawAltitude) elevation.gainM else null,
         )
+    }
+
+    /**
+     * Full splits of [unitM], then the distance and time of the unfinished last one. Activities are
+     * saved with kilometre splits; miles are measured from the route, so older activities have them too.
+     */
+    fun splits(record: ActivityRecord, unitM: Double): Triple<List<Long>, Double, Long> {
+        val saved = Triple(record.splitsMs, record.partialSplitM, record.partialSplitMs)
+        if (unitM == 1000.0 || (record.splitsMs.isEmpty() && record.partialSplitMs <= 0)) return saved
+        // Without a route the kilometre splits were even too.
+        if (record.points.size < 2) return Indoor.splits(record.distanceM, record.movingMs, unitM)
+        val m = measure(record.points, record.sport, recordedHere(record), unitM)
+        return Triple(m.splitsMs, m.partialSplitM, m.partialSplitMs)
     }
 
     /**

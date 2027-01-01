@@ -176,10 +176,10 @@ fun MediaSection(record: ActivityRecord, onBusyChange: (Boolean) -> Unit, modifi
 
     Column(modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("PHOTOS & VIDEOS", style = MType.Label, modifier = Modifier.weight(1f))
+            Text("Photos and videos", style = MType.Heading.copy(fontSize = MType.Heading.fontSize * 0.95f), modifier = Modifier.weight(1f))
             Text(
                 "${record.media.size} / ${ActivityMedia.MAX_PER_ACTIVITY}",
-                style = MType.Label.copy(color = if (room == 0) MColors.Accent else MColors.Faint),
+                style = MType.Small.copy(color = if (room == 0) MColors.Accent else MColors.Faint),
             )
         }
         Spacer(Modifier.height(12.dp))
@@ -210,8 +210,8 @@ fun MediaSection(record: ActivityRecord, onBusyChange: (Boolean) -> Unit, modifi
         }
         AnimatedVisibility(visible = note != null, enter = fadeIn(), exit = fadeOut()) {
             Text(
-                (note ?: "").uppercase(),
-                style = MType.Label.copy(color = MColors.Accent),
+                note ?: "",
+                style = MType.Small.copy(color = MColors.Accent),
                 modifier = Modifier.padding(top = 10.dp),
             )
         }
@@ -326,7 +326,7 @@ private fun MediaTile(activityId: String, item: MediaItem, onOpen: () -> Unit, o
                 Icon(MIcons.Play, contentDescription = null, tint = MColors.Accent, modifier = Modifier.size(10.dp))
                 duration?.let {
                     Spacer(Modifier.width(4.dp))
-                    Text(Format.duration(it), style = MType.Label.copy(color = MColors.Text, fontSize = MType.Label.fontSize * 0.85f))
+                    Text(Format.duration(it), style = MType.Small.copy(color = MColors.Text, fontSize = MType.Small.fontSize * 0.85f))
                 }
             }
         }
@@ -360,7 +360,7 @@ private fun AddTile(empty: Boolean, onClick: () -> Unit) {
     ) {
         Icon(MIcons.Plus, contentDescription = null, tint = MColors.Accent, modifier = Modifier.size(22.dp))
         Spacer(Modifier.height(6.dp))
-        Text(if (empty) "ADD PHOTOS OR VIDEOS" else "ADD", style = MType.Label.copy(color = MColors.Accent))
+        Text(if (empty) "Add photos or videos" else "Add", style = MType.Small.copy(color = MColors.Accent))
     }
 }
 
@@ -375,7 +375,7 @@ private fun LoadingTile() {
             .border(1.dp, MColors.Hairline, shape),
         contentAlignment = Alignment.Center,
     ) {
-        Text("ADDING…", style = MType.Label.copy(color = MColors.Faint))
+        Text("Adding…", style = MType.Small.copy(color = MColors.Faint))
     }
 }
 

@@ -53,14 +53,14 @@ fun HeartRateSection(record: ActivityRecord, modifier: Modifier = Modifier) {
         val readout = scrub?.let { i ->
             val v = values.getOrNull(i)
             val at = ((i + 0.5) / values.size * (end - record.startTimeMs)).toLong()
-            "${v?.roundToInt() ?: "–"} BPM  ·  ${Format.duration(at)}"
-        } ?: "AVG ${record.avgHeartRate ?: "–"} · MAX ${record.maxHeartRate ?: "–"} BPM"
-        ChartHeader("HEART RATE", readout, highlighted = scrub != null)
+            "${v?.roundToInt() ?: "–"} bpm at ${Format.duration(at)}"
+        } ?: "Average ${record.avgHeartRate ?: "–"}, max ${record.maxHeartRate ?: "–"} bpm"
+        ChartHeader("Heart rate", readout, highlighted = scrub != null)
         Spacer(Modifier.height(10.dp))
         LineChart(
             values = values,
-            lineColor = MColors.Accent,
-            fillTop = MColors.Accent.copy(alpha = 0.22f),
+            lineColor = MColors.palette.route,
+            fillTop = MColors.palette.route.copy(alpha = 0.2f),
             floorAtZero = false,
             minSpan = 20.0,
             scrub = scrub,
@@ -69,16 +69,16 @@ fun HeartRateSection(record: ActivityRecord, modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth()) {
-            Text("0:00", style = MType.Label, modifier = Modifier.weight(1f))
-            Text(Format.duration(end - record.startTimeMs), style = MType.Label)
+            Text("0:00", style = MType.Small, modifier = Modifier.weight(1f))
+            Text(Format.duration(end - record.startTimeMs), style = MType.Small)
         }
 
         val total = zones.sum()
         if (total > 0) {
             Spacer(Modifier.height(24.dp))
             Row(Modifier.fillMaxWidth()) {
-                Text("TIME IN ZONES", style = MType.Label, modifier = Modifier.weight(1f))
-                Text("MAX HR $maxHr", style = MType.Label)
+                Text("Time in zones", style = MType.Heading, modifier = Modifier.weight(1f))
+                Text("Max heart rate $maxHr", style = MType.Small)
             }
             Spacer(Modifier.height(10.dp))
             HeartRate.ZONES.reversed().forEach { zone ->
@@ -88,8 +88,8 @@ fun HeartRateSection(record: ActivityRecord, modifier: Modifier = Modifier) {
                     Text("Z${zone.number}", style = MType.Number.copy(color = MColors.Muted), modifier = Modifier.width(34.dp))
                     Column(Modifier.weight(1f)) {
                         Row {
-                            Text(zone.name.uppercase(), style = MType.Label, modifier = Modifier.weight(1f))
-                            Text(HeartRate.zoneRange(zone, maxHr), style = MType.Label.copy(color = MColors.Faint))
+                            Text(zone.name, style = MType.Small, modifier = Modifier.weight(1f))
+                            Text(HeartRate.zoneRange(zone, maxHr), style = MType.Small.copy(color = MColors.Faint))
                         }
                         Spacer(Modifier.height(4.dp))
                         Box(
@@ -111,7 +111,7 @@ fun HeartRateSection(record: ActivityRecord, modifier: Modifier = Modifier) {
                     Spacer(Modifier.width(12.dp))
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(64.dp)) {
                         Text(Format.duration(ms), style = MType.Number.copy(fontSize = MType.Number.fontSize * 0.9f))
-                        Text("${(fraction * 100).roundToInt()}%", style = MType.Label)
+                        Text("${(fraction * 100).roundToInt()}%", style = MType.Small)
                     }
                 }
             }
@@ -132,9 +132,9 @@ fun CadenceSection(record: ActivityRecord, modifier: Modifier = Modifier) {
         val readout = scrub?.let { i ->
             val v = values.getOrNull(i)
             val at = ((i + 0.5) / values.size * (end - record.startTimeMs)).toLong()
-            "${v?.roundToInt() ?: "–"} SPM  ·  ${Format.duration(at)}"
-        } ?: "AVG ${record.avgCadence ?: "–"} SPM"
-        ChartHeader("CADENCE", readout, highlighted = scrub != null)
+            "${v?.roundToInt() ?: "–"} steps/min at ${Format.duration(at)}"
+        } ?: "Average ${record.avgCadence ?: "–"} steps/min"
+        ChartHeader("Cadence", readout, highlighted = scrub != null)
         Spacer(Modifier.height(10.dp))
         LineChart(
             values = values,
@@ -147,22 +147,17 @@ fun CadenceSection(record: ActivityRecord, modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth()) {
-            Text("0:00", style = MType.Label, modifier = Modifier.weight(1f))
-            Text(Format.duration(end - record.startTimeMs), style = MType.Label)
+            Text("0:00", style = MType.Small, modifier = Modifier.weight(1f))
+            Text(Format.duration(end - record.startTimeMs), style = MType.Small)
         }
     }
 }
 
-private fun zoneBarColor(zone: Int): Color = when (zone) {
+internal fun zoneBarColor(zone: Int): Color = when (zone) {
     1 -> MColors.Bar
-    2 -> MColors.Muted
-    3 -> MColors.AccentDim
-    4 -> MColors.Accent.copy(alpha = 0.8f)
-    else -> MColors.Accent
+    2 -> MColors.Chart
+    3 -> MColors.palette.route.copy(alpha = 0.45f)
+    4 -> MColors.palette.route.copy(alpha = 0.75f)
+    else -> MColors.palette.route
 }
 
-/** Small dot used in the zone list. */
-@Composable
-fun ZoneSwatch(zone: Int) {
-    Box(Modifier.size(10.dp).clip(CircleShape).background(zoneBarColor(zone)))
-}

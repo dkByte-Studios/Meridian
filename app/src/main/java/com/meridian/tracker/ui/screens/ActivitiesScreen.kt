@@ -1,15 +1,14 @@
 package com.meridian.tracker.ui.screens
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,58 +20,64 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meridian.tracker.data.ActivityRecord
 import com.meridian.tracker.data.ActivityStore
-import com.meridian.tracker.data.Body
-import com.meridian.tracker.data.Calories
-import com.meridian.tracker.data.Prefs
+import com.meridian.tracker.data.Feeling
+import com.meridian.tracker.data.thinned
 import com.meridian.tracker.tracking.Sport
+import com.meridian.tracker.tracking.TrackPoint
 import com.meridian.tracker.ui.Format
+import com.meridian.tracker.ui.components.HorizontalHairline
 import com.meridian.tracker.ui.components.RouteCanvas
-import com.meridian.tracker.ui.components.SectionCard
-import com.meridian.tracker.ui.components.WeekBars
+import com.meridian.tracker.ui.components.SportChip
+import com.meridian.tracker.ui.components.icon
+import com.meridian.tracker.ui.components.tightDot
 import com.meridian.tracker.ui.theme.MColors
 import com.meridian.tracker.ui.theme.MType
-import java.time.DayOfWeek
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
-import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
-/** Activity history: filters, this week at a glance, and every activity grouped by month. */
+/** Every activity, newest first, grouped by month. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ActivitiesScreen(onOpen: (String) -> Unit) {
     val all by ActivityStore.activities.collectAsStateWithLifecycle()
     var filterName by rememberSaveable { mutableStateOf<String?>(null) }
-    val filter = filterName?.let { runCatching { Sport.valueOf(it) }.getOrNull() }
-
-    val visible = remember(all, filter) { if (filter == null) all else all.filter { it.sport == filter } }
-    val months = remember(visible) { groupByMonth(visible) }
-    val body by Prefs.body.collectAsStateWithLifecycle()
-    val week = remember(visible, body) { weekSummary(visible, body) }
+    val recorded = remember(all) { Sport.entries.filter { s -> all.any { it.sport == s } } }
+    // Falls back to everything once the last activity of a sport is gone.
+    val filter = recorded.firstOrNull { it.name == filterName }
+    val months = remember(all, filter) { groupByMonth(if (filter == null) all else all.filter { it.sport == filter }) }
+    val today = LocalDate.now()
 
     Column(
         Modifier
@@ -83,139 +88,43 @@ fun ActivitiesScreen(onOpen: (String) -> Unit) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.Bottom,
+                .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 12.dp),
         ) {
-            Text("Activities", style = MType.Title.copy(fontSize = MType.Title.fontSize * 1.15f), modifier = Modifier.weight(1f))
-            Text("${all.size} TOTAL", style = MType.Label, modifier = Modifier.padding(bottom = 6.dp))
-        }
-
-        FilterRow(
-            selected = filter,
-            onSelect = { filterName = it?.name },
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-        Spacer(Modifier.height(12.dp))
-
-        LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            item(key = "week") { WeekCard(week) }
-
-            if (visible.isEmpty()) {
-                item(key = "empty") { EmptyState(filter) }
+            Text("Activities", style = MType.Title.copy(fontSize = 30.sp, lineHeight = 34.sp), modifier = Modifier.weight(1f).alignByBaseline())
+            if (all.isNotEmpty()) {
+                Text(Format.count(all.size), style = MType.Figure.copy(color = MColors.Muted), modifier = Modifier.alignByBaseline())
+                Text(" saved", style = MType.Small, modifier = Modifier.alignByBaseline())
             }
+        }
+        // With one sport there is nothing to filter.
+        if (recorded.size > 1) {
+            Row(
+                Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SportChip(null, filter == null) { filterName = null }
+                recorded.forEach { s -> SportChip(s, filter == s) { filterName = s.name } }
+            }
+        }
+        if (all.isEmpty()) EmptyState()
 
+        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
             months.forEach { group ->
-                stickyHeader(key = "h-${group.month}") { MonthHeader(group) }
-                items(group.records, key = { it.id }) { record ->
-                    ActivityRow(record, onClick = { onOpen(record.id) })
+                stickyHeader(key = "h-${group.month}") { MonthHeader(group, today) }
+                itemsIndexed(group.records, key = { _, r -> r.id }) { i, record ->
+                    if (i > 0) HorizontalHairline()
+                    ActivityRow(record, today, onClick = { onOpen(record.id) })
                 }
             }
-        }
-    }
-}
-
-// ---- Filters -----------------------------------------------------------------------------------
-
-@Composable
-private fun FilterRow(selected: Sport?, onSelect: (Sport?) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip("All", selected == null) { onSelect(null) }
-        Sport.entries.forEach { sport ->
-            FilterChip(sport.label, selected == sport) { onSelect(sport) }
-        }
-    }
-}
-
-@Composable
-private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) MColors.Accent else Color.Transparent, label = "chipBg")
-    val fg by animateColorAsState(if (selected) MColors.OnAccent else MColors.Text, label = "chipFg")
-    Box(
-        Modifier
-            .height(40.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .border(1.dp, if (selected) MColors.Accent else MColors.Stroke, CircleShape)
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 18.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, style = MType.Button.copy(color = fg, fontSize = MType.Button.fontSize * 0.9f))
-    }
-}
-
-// ---- This week ---------------------------------------------------------------------------------
-
-private data class WeekSummary(
-    val perDayM: List<Double>,
-    val todayIndex: Int,
-    val totalM: Double,
-    val count: Int,
-    val movingMs: Long,
-    /** Estimated calories burned this week. */
-    val kcal: Int,
-)
-
-private fun weekSummary(records: List<ActivityRecord>, body: Body): WeekSummary {
-    val zone = ZoneId.systemDefault()
-    val today = LocalDate.now(zone)
-    val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    val perDay = DoubleArray(7)
-    var count = 0
-    var moving = 0L
-    var kcal = 0
-    records.forEach { r ->
-        val day = Instant.ofEpochMilli(r.startTimeMs).atZone(zone).toLocalDate()
-        val idx = ChronoUnit.DAYS.between(monday, day).toInt()
-        if (idx in 0..6) {
-            perDay[idx] += r.distanceM
-            count++
-            moving += r.movingMs
-            kcal += Calories.estimate(r, body)?.kcal ?: 0
-        }
-    }
-    return WeekSummary(perDay.toList(), today.dayOfWeek.value - 1, perDay.sum(), count, moving, kcal)
-}
-
-@Composable
-private fun WeekCard(week: WeekSummary) {
-    SectionCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp)) {
-            Text("THIS WEEK", style = MType.Label)
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(Format.km(week.totalM), style = MType.BigNumber.copy(fontSize = MType.BigNumber.fontSize * 1.5f))
-                Spacer(Modifier.width(6.dp))
-                Text(Format.distUnit, style = MType.Unit, modifier = Modifier.padding(bottom = 6.dp))
-                Spacer(Modifier.weight(1f))
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        "${week.count} ${if (week.count == 1) "ACTIVITY" else "ACTIVITIES"}",
-                        style = MType.Label.copy(color = MColors.Text),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(Format.duration(week.movingMs), style = MType.Label)
-                    if (week.kcal > 0) {
-                        Spacer(Modifier.height(4.dp))
-                        Text("≈ ${Format.count(week.kcal)} KCAL", style = MType.Label)
-                    }
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-            WeekBars(week.perDayM, week.todayIndex)
         }
     }
 }
 
 // ---- Month groups ------------------------------------------------------------------------------
 
-private data class MonthGroup(val month: YearMonth, val records: List<ActivityRecord>) {
-    val totalM: Double get() = records.sumOf { it.distanceM }
-}
+private data class MonthGroup(val month: YearMonth, val records: List<ActivityRecord>)
 
 private fun groupByMonth(records: List<ActivityRecord>): List<MonthGroup> {
     val zone = ZoneId.systemDefault()
@@ -225,69 +134,85 @@ private fun groupByMonth(records: List<ActivityRecord>): List<MonthGroup> {
         .sortedByDescending { it.month }
 }
 
-private val monthFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
+/** "October" this year, "October 2025" before that. */
+internal fun monthTitle(month: YearMonth, today: LocalDate, locale: Locale = Locale.getDefault()): String =
+    month.format(DateTimeFormatter.ofPattern(if (month.year == today.year) "LLLL" else "LLLL yyyy", locale)).replaceFirstChar { it.titlecase(locale) }
+
+/** "58.7 km in 13 activities". */
+internal fun monthTotal(distanceM: Double, count: Int): String =
+    "${Format.dist1(distanceM)} ${Format.distUnit} in $count ${if (count == 1) "activity" else "activities"}"
 
 @Composable
-private fun MonthHeader(group: MonthGroup) {
+private fun MonthHeader(group: MonthGroup, today: LocalDate) {
     Row(
         Modifier
             .fillMaxWidth()
             .background(MColors.Bg)
-            .padding(start = 8.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp),
     ) {
-        Text(group.month.format(monthFormatter).uppercase(), style = MType.Label.copy(color = MColors.Text), modifier = Modifier.weight(1f))
-        Text("${Format.km(group.totalM)} ${Format.distUnit.uppercase()}  ·  ${group.records.size}", style = MType.Label)
+        Text(
+            monthTitle(group.month, today),
+            style = MType.Heading.copy(fontSize = 20.sp),
+            modifier = Modifier.weight(1f).alignByBaseline().semantics { heading() },
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(monthTotal(group.records.sumOf { it.distanceM }, group.records.size), style = MType.Small, modifier = Modifier.alignByBaseline())
     }
 }
 
 // ---- Rows --------------------------------------------------------------------------------------
 
-private val rowFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", Locale.getDefault())
+/** "Today, 6:31 AM. Felt good." */
+internal fun whenLine(startMs: Long, feeling: Feeling?, today: LocalDate, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+    val at = Instant.ofEpochMilli(startMs).atZone(zone)
+    val day = when (at.toLocalDate()) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> at.format(DateTimeFormatter.ofPattern("EEE, MMM d", locale))
+    }
+    val felt = when (feeling) {
+        null -> ""
+        Feeling.HURTING -> ". Hurting."
+        else -> ". Felt ${feeling.label.lowercase(locale)}."
+    }
+    return "$day, ${at.format(DateTimeFormatter.ofPattern("h:mm a", locale))}$felt"
+}
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ActivityRow(record: ActivityRecord, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
+private fun ActivityRow(record: ActivityRecord, today: LocalDate, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(MColors.Surface)
-            .border(1.dp, MColors.Hairline, shape)
             .clickable(role = Role.Button, onClickLabel = "Open ${record.title}", onClick = onClick)
-            .padding(14.dp),
+            .padding(start = 16.dp, end = 24.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RouteCanvas(
-            points = record.points,
-            strokeWidth = 2.5.dp,
-            showGrid = false,
-            paddingFraction = 0.18f,
-            modifier = Modifier
-                .size(76.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MColors.Bg),
-        )
-        Spacer(Modifier.width(16.dp))
+        RouteTile(record)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(record.title, style = MType.Heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(3.dp))
-            Text(
-                "${record.sport.label.uppercase()} · ${
-                    Instant.ofEpochMilli(record.startTimeMs).atZone(ZoneId.systemDefault()).format(rowFormatter).uppercase()
-                }" + (record.feeling?.let { " · ${it.label.uppercase()}" } ?: ""),
-                style = MType.Label,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                MiniStat(Format.km(record.distanceM), Format.distUnit)
-                MiniStat(Format.duration(record.movingMs), null)
-                if (record.sport.showsSpeed) {
-                    MiniStat(Format.speedKmh(record.avgSpeed), Format.speedUnit)
-                } else {
-                    MiniStat(Format.pace(record.avgPaceSecPerKm), Format.paceUnit)
+            Text(record.title, style = MType.Heading.copy(fontSize = 17.sp, lineHeight = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // The title can be anything, so the sport is always shown too.
+                Icon(record.sport.icon, contentDescription = record.sport.label, tint = MColors.Muted, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(whenLine(record.startTimeMs, record.feeling, today), style = MType.Small, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(4.dp))
+            // Long times and large text move the details under the distance instead of squeezing it.
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.padding(end = 10.dp)) {
+                    Text(
+                        tightDot(Format.km(record.distanceM)),
+                        style = MType.Figure.copy(fontSize = 31.sp, lineHeight = 38.sp, letterSpacing = (-0.06).em),
+                        maxLines = 1,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                    Text(" ${Format.distUnit}", style = MType.Unit.copy(color = MColors.Text), modifier = Modifier.alignByBaseline())
+                }
+                Column(Modifier.width(112.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))) {
+                    Detail("Time", Format.duration(record.movingMs))
+                    if (record.sport.showsSpeed) Detail("Speed", Format.speedKmh(record.avgSpeed)) else Detail("Pace", Format.pace(record.avgPaceSecPerKm))
                 }
             }
         }
@@ -295,25 +220,47 @@ private fun ActivityRow(record: ActivityRecord, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MiniStat(value: String, unit: String?) {
-    Row(verticalAlignment = Alignment.Bottom) {
-        Text(value, style = MType.Number)
-        if (unit != null) Text(" $unit", style = MType.Unit.copy(fontSize = MType.Unit.fontSize * 0.85f))
+private fun Detail(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MType.Small, modifier = Modifier.alignByBaseline())
+        Text(value, style = MType.Figure.copy(fontSize = 14.sp, lineHeight = 19.sp), maxLines = 1, modifier = Modifier.alignByBaseline())
     }
 }
 
+/** The route's shape in ember, or the sport for activities without one. */
 @Composable
-private fun EmptyState(filter: Sport?) {
+private fun RouteTile(record: ActivityRecord) {
+    val tile = Modifier.size(92.dp).clip(RoundedCornerShape(20.dp))
+    if (record.points.size < 2) {
+        Box(tile.background(MColors.Surface2), contentAlignment = Alignment.Center) {
+            Icon(record.sport.icon, contentDescription = null, tint = MColors.Muted, modifier = Modifier.size(32.dp))
+        }
+        return
+    }
+    // Read from disk in the background, and thinned: the drawing is small.
+    val route by produceState(initialValue = emptyList<TrackPoint>(), record.points) {
+        value = withContext(Dispatchers.IO) { record.points.thinned(200) }
+    }
+    RouteCanvas(
+        points = route,
+        strokeWidth = 4.dp,
+        showGrid = false,
+        paddingFraction = 0.17f,
+        color = MColors.palette.route,
+        endpoints = false,
+        modifier = tile.background(MColors.palette.accentContainer),
+    )
+}
+
+@Composable
+private fun EmptyState() {
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 48.dp, horizontal = 24.dp),
+            .padding(vertical = 64.dp, horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            if (filter == null) "No activities yet" else "No ${filter.label.lowercase()}s yet",
-            style = MType.Heading,
-        )
+        Text("No activities yet", style = MType.Heading)
         Spacer(Modifier.height(8.dp))
         Text("Record one and it will appear here.", style = MType.Body)
     }

@@ -40,6 +40,18 @@ class ThemeTest {
         for (p in listOf(DarkPalette, LightPalette)) assertTrue(contrast(p.onAccent, p.accent) >= 4.5)
     }
 
+    @Test fun pineSunAndEmberCarryReadableText() {
+        for (p in listOf(DarkPalette, LightPalette)) {
+            assertTrue("on sun", contrast(p.onSun, p.sun) >= 7.0)
+            assertTrue("on pine", contrast(p.onPine, p.pine) >= 7.0)
+            assertTrue("soft on pine", contrast(p.onPineMuted, p.pine) >= 4.5)
+            assertTrue("sun on pine", contrast(p.sun, p.pine) >= 4.5)
+            assertTrue("ember on its tint", contrast(p.ember, p.emberSoft) >= 4.5)
+            assertTrue("ember on surface", contrast(p.ember, p.surface) >= 4.5)
+            assertTrue("bars", contrast(p.chart, p.bg) >= 3.0)
+        }
+    }
+
     @Test fun modeChoosesThePalette() {
         assertSame(DarkPalette, ThemeMode.DARK.resolve(systemDark = false))
         assertSame(LightPalette, ThemeMode.LIGHT.resolve(systemDark = true))
